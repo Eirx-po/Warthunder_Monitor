@@ -23,7 +23,8 @@ from PyQt5.QtGui import QColor, QFont, QPainter, QPolygonF
 from wt_common import (is_enemy_color, is_friend_color, norm180,
                        bearing_compass, heading_compass,
                        TargetManager, layout_arrows, map_data_available,
-                       battle_signals, ensure_local_config)
+                       battle_signals, ensure_local_config,
+                       load_panel_sizes, TARGET_SIZE_GROUND)
 from wt_foreground import is_war_thunder_foreground
 
 BASE = "http://localhost:8111"
@@ -289,6 +290,11 @@ class HudOverlay(QWidget):
         # 面板布局：读 hud_layout.json（角落/偏移/绝对坐标/单面板缩放）
         # 默认值见 DEFAULT_LAYOUT，保证不改配置时行为和以前一致（载具左上、战场态势右下）
         self.layout, self.offsets, self.ui, self.poses, self.pscales = self._load_layout()
+        # 面板像素尺寸（宽 x 高）：启动器 GUI「战场态势 宽/高」，重启 HUD 生效。
+        _here = os.path.dirname(os.path.abspath(__file__))
+        self.psizes = load_panel_sizes(
+            os.path.join(_here, "wt_air_hud", "hud_layout_ground.json"),
+            {"target": TARGET_SIZE_GROUND})
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -481,7 +487,8 @@ class HudOverlay(QWidget):
             self._draw_scaled(p, self.draw_vehicle_panel, fp[0], fp[1], data, f_ps)
 
         t_ps = float(self.pscales.get("target", s))
-        tp = self.panel_pos("target", 240 * t_ps, 160 * t_ps)
+        tw, th = self.psizes.get("target", TARGET_SIZE_GROUND)
+        tp = self.panel_pos("target", tw * t_ps, th * t_ps)
         if tp is not None and map_ok:
             self._draw_scaled(p, self.draw_threat_panel, tp[0], tp[1], data, t_ps)
 
@@ -583,7 +590,10 @@ class HudOverlay(QWidget):
             p.drawText(lx - tw // 2, ly + 3, label)
 
     def draw_threat_panel(self, p, x, y, data):
-        w, h = 240, 160
+        # 宽/高可在启动器 GUI「战场态势 宽/高」里改；高度变大时多显示几行目标，
+        # 不再固定 5 行。默认 240x160 与旧行为完全一致。
+        w, h = self.psizes.get("target", TARGET_SIZE_GROUND)
+        rows = max(1, min(12, (h - 50) // 22))
         self.draw_panel_bg(p, x, y, w, h)
 
         p.setPen(self.WHITE)
@@ -595,11 +605,11 @@ class HudOverlay(QWidget):
         if targets:
             items = [{"kind": t.kind, "icon": t.icon,
                       "dist": t.dist, "bearing": t.bearing,
-                      "count": t.count} for t in targets[:5]]
+                      "count": t.count} for t in targets[:rows]]
         else:
             items = [{"kind": e.get("kind"), "icon": e.get("icon"),
                       "dist": e.get("dist", 0), "bearing": e.get("bearing", 0),
-                      "count": 1} for e in (data.get("enemies") or [])[:5]]
+                      "count": 1} for e in (data.get("enemies") or [])[:rows]]
 
         if not items:
             p.setPen(self.GREEN)

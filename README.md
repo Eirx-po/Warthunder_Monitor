@@ -106,6 +106,13 @@ Threat list, ground targets, and detailed flight data are all off by default —
 > 因此调整窗口位置不会再产生 git 改动、也不会被 push 带上去。删掉本地文件即可恢复默认布局。
 > Only the templates are versioned; first run copies them to local `.json` files, which are git-ignored.
 
+> **改面板大小 / Panel size**：两种模式的 TARGET 面板（空战「目标 TARGET」/ 陆战「战场态势」）
+> 在启动器 GUI 里都有**宽 / 高（px）**两个输入框，写进布局文件的 `panel_size.target`。
+> 陆战把高度调大后，「战场态势」列表会自动多显示几行目标（不再固定 5 行）。
+> 旁边的「缩放」是另一件事——QPainter 等比变换，尺寸和文字一起放大；两者可叠加，
+> 最终显示尺寸 = 宽高 × 缩放。改完点「保存布局设置」→「应用并重启」生效。
+> Width/height set the panel box in pixels; scale enlarges box and text uniformly.
+
 ### 提交 / 推送卫生 / Push hygiene
 
 运行产物（日志、PID/心跳、缓存、数据库、截图、`.venv_wt`、`.workbuddy`）全部在

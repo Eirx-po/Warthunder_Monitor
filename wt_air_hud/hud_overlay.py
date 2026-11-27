@@ -30,7 +30,8 @@ from PyQt5.QtGui import QColor, QFont, QPainter, QPen, QPolygonF, QBrush
 from PyQt5.QtCore import QPoint
 
 from data_fetcher import AirDataFetcher
-from wt_common import layout_arrows, map_data_available, ensure_local_config
+from wt_common import (layout_arrows, map_data_available, ensure_local_config,
+                       load_panel_sizes, TARGET_SIZE_AIR)
 from wt_foreground import is_war_thunder_foreground
 
 
@@ -104,6 +105,11 @@ class AirHudOverlay(QWidget):
 
         self.layout, self.offsets, self.ui, self.poses, self.pscales = self._load_layout()
         self.FONT_NAME = self.ui.get("font", "Consolas")
+        # 面板像素尺寸（宽 x 高）：启动器 GUI「目标 TARGET 宽/高」，重启 HUD 生效。
+        self.psizes = load_panel_sizes(
+            os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                         "hud_layout_air.json"),
+            {"target": TARGET_SIZE_AIR})
 
         # For flicker-free radar trail
         self._radar_sweep = 0
@@ -414,7 +420,8 @@ class AirHudOverlay(QWidget):
         # TARGET / BOMB ZONE 只在目标数据可达时绘制；不可达直接隐藏整块面板
         # （包括"无目标""无轰炸目标"的占位文字），而不是留一个空框在屏幕上。
         if map_ok:
-            specs.append(("target", self._draw_target_panel, 240, 155))
+            tw, th = self.psizes.get("target", TARGET_SIZE_AIR)
+            specs.append(("target", self._draw_target_panel, tw, th))
             # 轰炸战区 BOMB 面板：仅当 BOMB 叠加层启用时绘制（默认 RB/SB 自动开）
             if self.fetcher.bomb_zone_enabled():
                 specs.append(("bomb", self._draw_bomb_panel, 230, 150))
@@ -1051,7 +1058,8 @@ class AirHudOverlay(QWidget):
           /indicators 的 71 个字段里也没有任何目标相关项。
           所以这里如实标注 ALT n/a，不编造数字。
         """
-        w, h = 240, 155
+        # 宽/高可在启动器 GUI「目标 TARGET 宽/高」里改；默认与旧行为一致。
+        w, h = self.psizes.get("target", TARGET_SIZE_AIR)
         self._draw_panel(p, x, y, w, h, "TARGET")
 
         t = data.get("selected")

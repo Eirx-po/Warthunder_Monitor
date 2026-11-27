@@ -15,6 +15,7 @@ War Thunder 8111 HUD - 共享目标处理模块
 4. 距离阈值边界处目标会闪烁（一会儿出现一会儿消失）。
    → 用滞回（hysteresis）：进入隐藏要更近，退出隐藏要更远。
 """
+import json
 import math
 import os
 import shutil
@@ -38,6 +39,44 @@ def ensure_local_config(path):
     except Exception:
         pass
     return path
+
+
+# ------------------------------------------------- 面板尺寸（宽 x 高，像素）
+
+# 面板绘制代码里的原始默认尺寸；没配 panel_size 时完全保持旧行为。
+TARGET_SIZE_AIR = (240, 155)
+TARGET_SIZE_GROUND = (240, 160)
+PANEL_SIZE_MIN = (120, 80)
+PANEL_SIZE_MAX = (1200, 900)
+
+
+def load_panel_sizes(cfg_path, defaults=None):
+    """读取布局 json 里的 ``panel_size``（像素宽高），返回 {面板名: (w, h)}。
+
+    ``panel_size`` 与 ``panel_scale`` 是两件事：前者决定面板框的像素尺寸（高度
+    变大时陆战「战场态势」会多显示几行目标），后者是 QPainter 的等比缩放，
+    连尺寸带文字一起放大。两者可叠加，最终显示尺寸 = (w*scale, h*scale)。
+
+    配置文件不存在或字段损坏时静默回退到 defaults，绝不让 HUD 起不来。
+    """
+    sizes = dict(defaults or {"target": TARGET_SIZE_GROUND})
+    try:
+        cfg = ensure_local_config(cfg_path)
+        if not os.path.exists(cfg):
+            return sizes
+        with open(cfg, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        raw = data.get("panel_size") if isinstance(data, dict) else None
+        if isinstance(raw, dict):
+            for key, val in raw.items():
+                if not isinstance(val, (list, tuple)) or len(val) < 2:
+                    continue
+                w = max(PANEL_SIZE_MIN[0], min(PANEL_SIZE_MAX[0], int(val[0])))
+                h = max(PANEL_SIZE_MIN[1], min(PANEL_SIZE_MAX[1], int(val[1])))
+                sizes[key] = (w, h)
+    except Exception:
+        pass
+    return sizes
 
 
 # ------------------------------------------------- 在局判据（四路信号并集）

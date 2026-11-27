@@ -432,6 +432,23 @@ class Launcher(QMainWindow):
         self.sp_fscale = _scale_spin()
         self.sp_tscale = _scale_spin()
 
+        # TARGET 面板的像素尺寸（宽 x 高）。与「缩放」是两件事：
+        # 尺寸决定面板框多大（陆战高度变大还能多显示几行目标），
+        # 缩放是 QPainter 等比变换，尺寸+文字一起放大；两者可叠加。
+        def _size_spin(tip, lo, hi, default):
+            sp = QSpinBox()
+            sp.setRange(lo, hi)
+            sp.setSingleStep(10)
+            sp.setValue(default)
+            sp.setSuffix(" px")
+            sp.setToolTip(tip)
+            return sp
+
+        self.sp_tw = _size_spin("TARGET 面板宽度（像素），默认 240", 120, 1200, 240)
+        self.sp_th = _size_spin(
+            "TARGET 面板高度（像素），默认空战 155 / 陆战 160；"
+            "陆战调高后「战场态势」会多显示几行目标", 80, 900, 160)
+
         # 标签随模式变化（见 _update_mode_labels）
         self.lbl_fx = QLabel("飞行/爬升面板 X:")
         self.lbl_fy = QLabel("飞行/爬升面板 Y:")
@@ -439,6 +456,8 @@ class Launcher(QMainWindow):
         self.lbl_tx = QLabel("目标 TARGET X:")
         self.lbl_ty = QLabel("目标 TARGET Y:")
         self.lbl_tscale = QLabel("TARGET 单独缩放:")
+        self.lbl_tw = QLabel("目标 TARGET 宽:")
+        self.lbl_th = QLabel("目标 TARGET 高:")
 
         f3.addRow(self.lbl_fx, self.sp_fx)
         f3.addRow(self.lbl_fy, self.sp_fy)
@@ -446,6 +465,8 @@ class Launcher(QMainWindow):
         f3.addRow(self.lbl_tx, self.sp_tx)
         f3.addRow(self.lbl_ty, self.sp_ty)
         f3.addRow(self.lbl_tscale, self.sp_tscale)
+        f3.addRow(self.lbl_tw, self.sp_tw)
+        f3.addRow(self.lbl_th, self.sp_th)
 
         # 引擎面板（长条，仅空战有）：独立开关 + 位置 + 缩放。
         # 打包进一个容器，切模式时整组显隐（陆战没有引擎面板）。
@@ -700,6 +721,8 @@ class Launcher(QMainWindow):
         self.lbl_tx.setText(f"{t_name} X:")
         self.lbl_ty.setText(f"{t_name} Y:")
         self.lbl_tscale.setText(f"{t_name}缩放:")
+        self.lbl_tw.setText(f"{t_name} 宽:")
+        self.lbl_th.setText(f"{t_name} 高:")
         # 引擎面板只有空战有：陆战模式整组隐藏
         self.eng_box.setVisible(self.layout_mode == "air")
 
@@ -762,6 +785,16 @@ class Launcher(QMainWindow):
             except Exception:
                 sp.setValue(1.0)
 
+        # TARGET 面板像素尺寸（宽 x 高）；没配过就按各模式绘制端的原始默认填
+        psz = cfg.get("panel_size") if isinstance(cfg.get("panel_size"), dict) else {}
+        tv = psz.get("target")
+        if isinstance(tv, list) and len(tv) >= 2:
+            self.sp_tw.setValue(max(120, min(1200, int(tv[0]))))
+            self.sp_th.setValue(max(80, min(900, int(tv[1]))))
+        else:
+            self.sp_tw.setValue(240)
+            self.sp_th.setValue(160 if self.layout_mode == "ground" else 155)
+
         # 引擎面板（仅空战）：开关 + 位置 + 缩放
         eng = str(cfg.get("engine", "OFF")).upper()
         self.chk_engine.setChecked(eng not in ("OFF", ""))
@@ -809,6 +842,11 @@ class Launcher(QMainWindow):
         psc["engine"] = round(self.sp_escale.value(), 2)
         cfg["panel_scale"] = psc
 
+        # TARGET 面板像素尺寸（宽 x 高）
+        psz = cfg.get("panel_size") if isinstance(cfg.get("panel_size"), dict) else {}
+        psz["target"] = [self.sp_tw.value(), self.sp_th.value()]
+        cfg["panel_size"] = psz
+
         try:
             with open(self._layout_path(), "w", encoding="utf-8") as f:
                 json.dump(cfg, f, ensure_ascii=False, indent=2)
@@ -817,6 +855,7 @@ class Launcher(QMainWindow):
                          f"面板1=({self.sp_fx.value()},{self.sp_fy.value()}) "
                          f"缩放{psc['flight']}倍 "
                          f"TARGET=({self.sp_tx.value()},{self.sp_ty.value()}) "
+                         f"尺寸{self.sp_tw.value()}x{self.sp_th.value()}px "
                          f"缩放{psc['target']}倍 "
                          f"整体={cfg['ui']['scale']}倍 字体={cfg['ui']['font']}"
                          f"{' 引擎=开' if self.chk_engine.isChecked() else ''}"
