@@ -28,7 +28,8 @@ from PyQt5.QtWidgets import (QAction, QApplication, QCheckBox, QComboBox,
                              QPushButton, QSpinBox, QSystemTrayIcon,
                              QTextEdit, QVBoxLayout, QWidget)
 
-from wt_common import ensure_local_config
+from wt_common import (ensure_local_config, base_url, urlopen_local,
+                       get_8111_port, save_8111_port)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -116,11 +117,11 @@ def make_hud_icon():
 
 def fetch_indicators():
     try:
-        req = urllib.request.Request("http://localhost:8111/indicators",
+        req = urllib.request.Request(base_url() + "/indicators",
                                      headers={"User-Agent": "WT-Launcher"})
         # localhost 正常响应在几十毫秒内；超时给 0.4s 足够，
         # 原来是 1.5s，接口不通时每轮都要干等满（实测 1513ms/次）。
-        with urllib.request.urlopen(req, timeout=0.4) as r:
+        with urlopen_local(req, timeout=0.4) as r:
             return json.loads(r.read().decode("utf-8", "replace"))
     except Exception:
         return None
@@ -129,9 +130,9 @@ def fetch_indicators():
 def fetch_state():
     """读 /state（空战完整、陆战恒 valid:false）"""
     try:
-        req = urllib.request.Request("http://localhost:8111/state",
+        req = urllib.request.Request(base_url() + "/state",
                                      headers={"User-Agent": "WT-Launcher"})
-        with urllib.request.urlopen(req, timeout=0.4) as r:
+        with urlopen_local(req, timeout=0.4) as r:
             d = json.loads(r.read().decode("utf-8", "replace"))
         return d if isinstance(d, dict) else None
     except Exception:
@@ -141,9 +142,9 @@ def fetch_state():
 def fetch_json(path):
     """读一个 8111 JSON 端点（四路在局判据里补上的两路）"""
     try:
-        req = urllib.request.Request("http://localhost:8111" + path,
+        req = urllib.request.Request(base_url() + path,
                                      headers={"User-Agent": "WT-Launcher"})
-        with urllib.request.urlopen(req, timeout=0.4) as r:
+        with urlopen_local(req, timeout=0.4) as r:
             d = json.loads(r.read().decode("utf-8", "replace"))
         return d if isinstance(d, dict) else None
     except Exception:
@@ -363,6 +364,17 @@ class Launcher(QMainWindow):
                    self.cb_full, self.cb_arrow):
             cb.setFont(QFont("Consolas", 9))
             f2.addWidget(cb)
+        # 8111 端口是全局设置（不分空/陆战），改完点「应用并重启」让守护与 HUD 一起生效
+        row_port = QHBoxLayout()
+        row_port.addWidget(QLabel("8111 端口:"))
+        self.sp_port = QSpinBox()
+        self.sp_port.setRange(1, 65535)
+        self.sp_port.setValue(get_8111_port())
+        self.sp_port.setToolTip(
+            "游戏内「War Thunder 接口 / 允许远程访问」端口，默认 8111。\n"
+            "改动后点『应用并重启』；环境变量 WT_HUD_PORT 可临时覆盖。")
+        row_port.addWidget(self.sp_port)
+        f2.addLayout(row_port)
         v.addWidget(g_opt)
 
         # ---- 启动器窗口行为（立即生效，与 HUD 无关）----
@@ -810,6 +822,9 @@ class Launcher(QMainWindow):
         except Exception:
             self.sp_escale.setValue(1.0)
 
+        # 端口是全局设置，不随空/陆战布局切换
+        self.sp_port.setValue(get_8111_port())
+
         self._update_mode_labels()
 
     def save_layout(self, silent=False):
@@ -846,6 +861,13 @@ class Launcher(QMainWindow):
         psz = cfg.get("panel_size") if isinstance(cfg.get("panel_size"), dict) else {}
         psz["target"] = [self.sp_tw.value(), self.sp_th.value()]
         cfg["panel_size"] = psz
+
+        # 端口是全局设置，单独存本地文件；守护与两个 HUD 启动时会读它。
+        # 同时同步本进程环境：WT_HUD_PORT 优先级高于配置文件，若旧环境变量还在，
+        # 不同步就会出现「GUI 显示新端口、守护仍连旧端口」。
+        _port = save_8111_port(self.sp_port.value())
+        if _port is not None:
+            os.environ["WT_HUD_PORT"] = str(_port)
 
         try:
             with open(self._layout_path(), "w", encoding="utf-8") as f:

@@ -63,6 +63,7 @@ power_curve_*.csv
 # Local layout settings: only the templates are versioned; push never carries personal window positions.
 wt_air_hud/hud_layout_air.json
 wt_air_hud/hud_layout_ground.json
+wt_8111_config.json
 
 # 提交/推送卫生：只 add 源码、启动脚本、测试与 *.example.json 模板；
 # 不要用 git add -A，运行产物应始终走上面的忽略规则。

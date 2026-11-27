@@ -33,16 +33,19 @@ try:
 except Exception:
     pass
 
-BASE = "http://localhost:8111"
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
 # 四路在局判据放在 wt_common，守护 / GUI / 两个 HUD 共用一份，避免走样。
 # 守护可能被独立启动（cwd 不是项目目录），补一次 sys.path 兜底。
 try:
-    from wt_common import battle_signals
+    from wt_common import (battle_signals, base_url, get_8111_port,
+                           urlopen_local)
 except ImportError:
     sys.path.insert(0, BASE_DIR)
-    from wt_common import battle_signals
+    from wt_common import (battle_signals, base_url, get_8111_port,
+                           urlopen_local)
+
+BASE = base_url()
 
 
 def _resolve_python():
@@ -254,9 +257,9 @@ def kill_stray_huds():
 def _get(path, timeout=1.0):
     """读一个 8111 JSON 端点；不可达 / 非 dict 一律返回 None"""
     try:
-        req = urllib.request.Request(BASE + path,
+        req = urllib.request.Request(base_url() + path,
                                      headers={"User-Agent": "Launcher"})
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with urlopen_local(req, timeout=timeout) as resp:
             d = json.loads(resp.read().decode("utf-8", "replace"))
         return d if isinstance(d, dict) else None
     except Exception:
@@ -390,12 +393,17 @@ def launch_hud(script_path, label, proc_holder):
         logf = None
 
     print(f"  [{label}] 启动中...", flush=True)
+    # 端口通过环境变量透传给 HUD 子进程：GUI 改端口后「应用并重启」即可生效，
+    # 且运行中的 HUD 不会被半路改写端口。
+    env = os.environ.copy()
+    env["WT_HUD_PORT"] = str(get_8111_port())
     proc = subprocess.Popen(
         [PYTHON, "-u", script_path],
         cwd=os.path.dirname(script_path),
         creationflags=_spawn_flags(),
         stdout=logf, stderr=subprocess.STDOUT,
         stdin=subprocess.DEVNULL,
+        env=env,
     )
     proc_holder[script_path] = proc
     # 登记 PID 文件：GUI 靠它判断 HUD 是否在跑，不用去扫进程

@@ -35,6 +35,8 @@ from PyQt5.QtGui import QColor, QFont, QPainter, QPen
 from PyQt5.QtWidgets import (QApplication, QHBoxLayout, QLabel, QMainWindow,
                              QPushButton, QVBoxLayout, QWidget)
 
+from wt_common import base_url, urlopen_local
+
 BG = QColor(16, 20, 28)
 GRID = QColor(60, 70, 88)
 AXIS = QColor(120, 132, 150)
@@ -47,9 +49,9 @@ NOW = QColor(255, 90, 90)
 
 def fetch_state():
     try:
-        req = urllib.request.Request("http://localhost:8111/state",
+        req = urllib.request.Request(base_url() + "/state",
                                      headers={"User-Agent": "WT-PowerCurve"})
-        with urllib.request.urlopen(req, timeout=1.5) as r:
+        with urlopen_local(req, timeout=1.5) as r:
             return json.loads(r.read().decode("utf-8", "replace"))
     except Exception:
         return None
@@ -57,9 +59,9 @@ def fetch_state():
 
 def fetch_ind():
     try:
-        req = urllib.request.Request("http://localhost:8111/indicators",
+        req = urllib.request.Request(base_url() + "/indicators",
                                      headers={"User-Agent": "WT-PowerCurve"})
-        with urllib.request.urlopen(req, timeout=1.5) as r:
+        with urlopen_local(req, timeout=1.5) as r:
             return json.loads(r.read().decode("utf-8", "replace"))
     except Exception:
         return None

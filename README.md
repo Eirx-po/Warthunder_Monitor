@@ -113,6 +113,18 @@ Threat list, ground targets, and detailed flight data are all off by default —
 > 最终显示尺寸 = 宽高 × 缩放。改完点「保存布局设置」→「应用并重启」生效。
 > Width/height set the panel box in pixels; scale enlarges box and text uniformly.
 
+### 8111 端口 / Telemetry port
+
+游戏内「War Thunder 接口 / 允许远程访问」默认端口是 8111。若改过端口，在启动器「开关」区里的
+**8111 端口**输入框填新值，点「应用并重启」即可让守护和两个 HUD 一起生效。配置保存在本地
+`wt_8111_config.json`（已忽略），环境变量 `WT_HUD_PORT` 可临时覆盖。所有请求固定走
+`127.0.0.1`，并显式禁用系统代理与重定向——本机设置的代理不会拦截遥测。
+时序计算（目标速度、姿态平滑、面板超时）统一用单调时钟，系统校时或休眠唤醒不会让读数跳变。
+
+The port is configurable in the launcher (default 8111); saved locally in `wt_8111_config.json`,
+overridable via `WT_HUD_PORT`. All requests go to `127.0.0.1` with proxy/redirect disabled,
+and all timing uses a monotonic clock.
+
 ### 提交 / 推送卫生 / Push hygiene
 
 运行产物（日志、PID/心跳、缓存、数据库、截图、`.venv_wt`、`.workbuddy`）全部在

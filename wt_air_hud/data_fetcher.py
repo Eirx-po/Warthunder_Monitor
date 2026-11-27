@@ -20,9 +20,11 @@ from collections import deque
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from wt_common import (is_enemy_color, is_friend_color, norm180,
                        bearing_compass, heading_compass,
-                       TargetManager, battle_signals, AttitudeEstimator)
+                       TargetManager, battle_signals, AttitudeEstimator,
+                       base_url, urlopen_local)
 
-BASE = "http://localhost:8111"
+# 兼容旧引用；实际请求用实例 self.base（构造时取端口，支持配置化）。
+BASE = base_url()
 EARTH_RADIUS_M = 6371000.0  # Earth radius in meters
 
 
@@ -66,14 +68,14 @@ class Track:
         # 空战大地图是 65536，写死 4096 会差 16 倍（2026-09-25 修）
         self.map_span = 4096.0
         self.history = deque(maxlen=20)  # (ts, x, y)
-        self.last_update = ts if ts else time.time()
+        self.last_update = ts if ts else time.monotonic()
         self.lost = False
         self.lost_since = None
         self.alive_count = 0
         self.history.append((self.last_update, x, y))
 
     def update(self, x, y, heading, ts=None):
-        now = ts if ts else time.time()
+        now = ts if ts else time.monotonic()
         # Compute speed from history
         if self.history:
             t0, x0, y0 = self.history[-1]
@@ -96,7 +98,7 @@ class Track:
     def mark_lost(self, ts=None):
         if not self.lost:
             self.lost = True
-            self.lost_since = ts if ts else time.time()
+            self.lost_since = ts if ts else time.monotonic()
 
     def predict(self, dt_sec):
         """Predict position dt_sec into future based on last heading/speed"""
@@ -121,7 +123,7 @@ class Track:
                     self.y + dy_m / self.map_span)
 
     def age(self, ts=None):
-        now = ts if ts else time.time()
+        now = ts if ts else time.monotonic()
         return now - self.last_update
 
 
@@ -143,7 +145,7 @@ class TrackManager:
         units: list of dicts with x, y, heading, icon, color, is_enemy
         Returns: (alive_tracks, lost_tracks)
         """
-        now = time.time()
+        now = time.monotonic()
         matched = set()
 
         for u in units:
@@ -198,6 +200,7 @@ class AirDataFetcher(threading.Thread):
 
     def __init__(self):
         super().__init__(daemon=True)
+        self.base = base_url()
         self.data = {}
         self.lock = threading.Lock()
         self.running = True
@@ -249,7 +252,7 @@ class AirDataFetcher(threading.Thread):
         """
         try:
             v_ms = float(tas_kmh) / 3.6
-            now = time.time()
+            now = time.monotonic()
             hist = self._tas_hist
             hist.append((now, v_ms))
 
@@ -418,8 +421,9 @@ class AirDataFetcher(threading.Thread):
 
     def fetch(self, path):
         try:
-            req = urllib.request.Request(BASE + path, headers={"User-Agent": "WT-AirHUD"})
-            with urllib.request.urlopen(req, timeout=1.5) as resp:
+            req = urllib.request.Request(self.base + path,
+                                         headers={"User-Agent": "WT-AirHUD"})
+            with urlopen_local(req, timeout=1.5) as resp:
                 return json.loads(resp.read().decode("utf-8", "replace"))
         except Exception:
             return None
@@ -431,7 +435,7 @@ class AirDataFetcher(threading.Thread):
         必须判「不可达」，让渲染端隐藏 TARGET / BOMB ZONE 而不是画空壳。
         成功一次后给 MAP_STALE_S 宽限：单帧抓取失败不会让面板闪一下消失。
         """
-        now = time.time()
+        now = time.monotonic()
         if isinstance(mobj, list) and mobj:
             self._last_map_ok_ts = now
         data["map_ok"] = (now - self._last_map_ok_ts) < self.MAP_STALE_S
@@ -447,7 +451,7 @@ class AirDataFetcher(threading.Thread):
         last_mission_ts = 0.0
         while self.running:
             try:
-                data = {"ts": time.time(), "in_battle": False}
+                data = {"ts": time.monotonic(), "in_battle": False}
 
                 # /state - own aircraft full telemetry (AIR BATTLES ONLY)
                 state = self.fetch("/state")
@@ -470,7 +474,7 @@ class AirDataFetcher(threading.Thread):
 
                 # /mission.json - status=running 是最稳的在局判据。
                 # 变化很慢，1s 节流一次（数据线程 10Hz，别每帧多一次 HTTP）
-                now = time.time()
+                now = time.monotonic()
                 if now - last_mission_ts >= 1.0:
                     ms = self.fetch("/mission.json")
                     mission_cache = ms if isinstance(ms, dict) else {}
@@ -479,9 +483,10 @@ class AirDataFetcher(threading.Thread):
 
                 # /hudmsg - events
                 try:
-                    url = f"{BASE}/hudmsg?lastEvt={self._last_evt}&lastDmg={self._last_dmg}"
+                    url = (f"{self.base}/hudmsg?lastEvt={self._last_evt}"
+                           f"&lastDmg={self._last_dmg}")
                     req = urllib.request.Request(url, headers={"User-Agent": "WT-AirHUD"})
-                    with urllib.request.urlopen(req, timeout=1.5) as resp:
+                    with urlopen_local(req, timeout=1.5) as resp:
                         hud = json.loads(resp.read().decode("utf-8", "replace"))
                         if isinstance(hud, dict):
                             for d in hud.get("damage", []):

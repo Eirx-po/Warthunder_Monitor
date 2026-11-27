@@ -24,10 +24,11 @@ from wt_common import (is_enemy_color, is_friend_color, norm180,
                        bearing_compass, heading_compass,
                        TargetManager, layout_arrows, map_data_available,
                        battle_signals, ensure_local_config,
-                       load_panel_sizes, TARGET_SIZE_GROUND)
+                       load_panel_sizes, TARGET_SIZE_GROUND,
+                       base_url, urlopen_local)
 from wt_foreground import is_war_thunder_foreground
 
-BASE = "http://localhost:8111"
+BASE = base_url()
 MAP_MAX = 4096.0
 
 
@@ -35,6 +36,7 @@ class DataThread(threading.Thread):
     """后台数据采集线程"""
     def __init__(self):
         super().__init__(daemon=True)
+        self.base = base_url()
         self.data = {}
         self.lock = threading.Lock()
         self.running = True
@@ -80,9 +82,9 @@ class DataThread(threading.Thread):
 
     def fetch(self, path):
         try:
-            url = BASE + path
+            url = self.base + path
             req = urllib.request.Request(url, headers={"User-Agent": "WT-HUD"})
-            with urllib.request.urlopen(req, timeout=2) as resp:
+            with urlopen_local(req, timeout=2) as resp:
                 return json.loads(resp.read().decode("utf-8", "replace"))
         except Exception:
             return None
@@ -92,7 +94,7 @@ class DataThread(threading.Thread):
 
         成功一次后给 MAP_STALE_S 宽限，避免单帧失败导致面板闪烁。
         """
-        now = time.time()
+        now = time.monotonic()
         if isinstance(mobj, list) and mobj:
             self._last_map_ok_ts = now
         data["map_ok"] = (now - self._last_map_ok_ts) < self.MAP_STALE_S
@@ -102,7 +104,7 @@ class DataThread(threading.Thread):
         last_mission_ts = 0.0
         while self.running:
             try:
-                data = {"ts": time.time()}
+                data = {"ts": time.monotonic()}
                 # ⚠ 8111 四路信号互补：陆战 /indicators 完整（含 type/army），
                 #   空战 /state 完整；另有 /mission.json 与 /map_info.json 两路兜底。
                 #   只看一路会把在局误判成机库 → 面板显示「未在战斗中」。
@@ -117,7 +119,7 @@ class DataThread(threading.Thread):
                 mi = self.fetch("/map_info.json")
                 data["map_info"] = mi if isinstance(mi, dict) else {}
                 # /mission.json 变化很慢，1s 节流一次即可（数据线程是 5Hz）
-                now = time.time()
+                now = time.monotonic()
                 if now - last_mission_ts >= 1.0:
                     ms = self.fetch("/mission.json")
                     mission_cache = ms if isinstance(ms, dict) else {}

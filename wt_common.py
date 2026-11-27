@@ -20,7 +20,86 @@ import math
 import os
 import shutil
 import time
+import urllib.request
 from collections import deque
+
+
+# ---------------------------------------------------------------- 8111 连接层
+# 本机代理（HTTP_PROXY / HTTPS_PROXY）可能拦截 127.0.0.1 请求；8111 是只读、
+# 本地回环的战局遥测，没必要走代理，也不该跟随重定向跳到别的地址。
+# 统一在这里构造 opener：禁代理 + 禁重定向（参考 UIDGuard 的做法）。
+DEFAULT_8111_PORT = 8111
+WT_8111_CONFIG = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                              "wt_8111_config.json")
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+_OPENER = urllib.request.build_opener(
+    urllib.request.ProxyHandler({}), _NoRedirect())
+
+
+def urlopen_local(url, timeout=2.0):
+    """打开本地 8111 请求：不走系统代理，也不跟随重定向。"""
+    return _OPENER.open(url, timeout=timeout)
+
+
+def get_8111_port():
+    """端口优先级：环境变量 WT_HUD_PORT > 本地 wt_8111_config.json > 8111。
+
+    环境变量便于临时覆盖 / 守护向 HUD 子进程透传；配置文件由 GUI 保存。
+    两者都是本地设置，不进版本库。
+    """
+    raw = os.environ.get("WT_HUD_PORT", "").strip()
+    if raw:
+        try:
+            p = int(raw)
+            if 1 <= p <= 65535:
+                return p
+        except (TypeError, ValueError):
+            pass
+    try:
+        with open(WT_8111_CONFIG, "r", encoding="utf-8") as f:
+            cfg = json.load(f)
+        p = int(cfg.get("port", DEFAULT_8111_PORT))
+        if 1 <= p <= 65535:
+            return p
+    except Exception:
+        pass
+    return DEFAULT_8111_PORT
+
+
+def base_url():
+    """统一的 8111 根地址：固定回环 IP（不用 localhost），端口可配置。"""
+    return "http://127.0.0.1:%d" % get_8111_port()
+
+
+def save_8111_port(port):
+    """GUI 保存端口到本地配置；返回实际写入值，非法值返回 None。"""
+    try:
+        p = int(port)
+        if not (1 <= p <= 65535):
+            return None
+    except (TypeError, ValueError):
+        return None
+    cfg = {}
+    try:
+        with open(WT_8111_CONFIG, "r", encoding="utf-8") as f:
+            loaded = json.load(f)
+        if isinstance(loaded, dict):
+            cfg = loaded
+    except Exception:
+        pass
+    cfg["port"] = p
+    try:
+        with open(WT_8111_CONFIG, "w", encoding="utf-8") as f:
+            json.dump(cfg, f, ensure_ascii=False, indent=2)
+        return p
+    except Exception:
+        return None
 
 
 def ensure_local_config(path):
@@ -128,8 +207,9 @@ def map_data_available(data, frame_stale_s=5.0):
         ts = float(data.get("ts", 0) or 0)
     except (TypeError, ValueError):
         ts = 0.0
-    # ts<=0 表示没有时间戳信息（离线测试 / 旧数据），跳过陈旧检查
-    if ts > 0 and (time.time() - ts) > frame_stale_s:
+    # ts<=0 表示没有时间戳信息（离线测试 / 旧数据），跳过陈旧检查。
+    # 抓取端写的也是 monotonic 时钟：跨帧差分/超时绝不能受系统校时或休眠唤醒影响。
+    if ts > 0 and (time.monotonic() - ts) > frame_stale_s:
         return False
     return True
 
@@ -360,7 +440,7 @@ class TargetManager:
 
         返回：去重并平滑后的 TargetCluster 列表（按距离升序）
         """
-        now = time.time()
+        now = time.monotonic()
 
         # 1) 本帧内部聚类：把相距很近的记录合并成同一目标
         frame_clusters = []
@@ -594,7 +674,8 @@ class AttitudeEstimator:
     _INST_ROLL_KEY = "aviahorizon_roll"
 
     def __init__(self, clock=None):
-        self._clock = clock or time.time
+        # 默认单调时钟：系统校时 / 休眠唤醒不能把姿态平滑与坡度积分打乱。
+        self._clock = clock or time.monotonic
         self.reset()
 
     def reset(self):
