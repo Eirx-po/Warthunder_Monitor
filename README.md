@@ -159,12 +159,20 @@ Precedence: environment variables > JSON > built-in defaults.
 ### EST 姿态估算 / EST attitude estimation
 
 游戏 2.59.0 之后，MiG-35 / JF-17 / Z-10A 等机型不再通过 `/indicators` 提供
-`aviahorizon_pitch` / `aviahorizon_roll` / `bank`。此时 HUD 用 `/state` 估算俯仰：
-`pitch = asin(Vy / (TAS/3.6)) + AoA`，指数平滑 τ=0.25s；并用航向变化率给出坡度
-**方向**（只有 `LEFT` / `RIGHT`，不画数值、不画指针）。`|Ny-1| > 4` 的高机动下估算
-不可信，标识降级为 `EST?`；无仪表数据时先保持上一帧 2 秒，之后标 `NO ATT`，
-不编造姿态。算法思路来自 `unknown-obj/wt-map`（其文档致谢
-`A-common-Chinese/WarThunder-8111-HUD`），完整署名见文末「致谢 / Acknowledgements」。
+`aviahorizon_pitch` / `aviahorizon_roll`。此时 HUD 用 `/state` 估算俯仰：
+`pitch = asin(Vy / (TAS/3.6)) + AoA`，指数平滑 τ=0.25s 且单帧增益上限 0.45；
+`TAS < 30 km/h` 时 `AoA` / 航迹角是垃圾值，直接归零。坡度只给**方向**
+（`LEFT` / `RIGHT`，不画数值、不画指针）：有罗盘时用 1.6s 航向趋势算协调转弯
+`atan(V·dψ/dt/g)`；无罗盘机型（如 Rafale C）或直飞时改为积分 `/state` 的
+`Wx, deg/s`，并在 `|Wx| < 2°/s` 时按 4s 时间常数衰减回平飞，防止积分漂移。
+`|Ny-1| > 4` 的高机动下估算不可信，标识降级为 `EST?`；无仪表数据时先保持上一帧
+2 秒，之后标 `NO ATT`，不编造姿态。
+
+字段口径以官方内置页 `GET /` 的 `state_columns` / `indicator_columns` 为准：
+**`aviahorizon_roll` 才是真坡度**（符号需取反），`bank` 只是 ±8° 小量程转弯指示器，
+既不是坡度、也不能单独当作「有真实姿态仪」（否则会把俯仰写成 0 并丢掉 EST）。
+另外**不用 `acos(1/Ny)` 反推坡度**——它只在稳定水平转弯成立，筋斗/急拉时会算出
+80°+ 的假坡度。`radio_altitude` 单位是英尺，别当米用。
 
 - 默认极简面板只在标题栏右侧显示 `EST` / `EST?` / `NO ATT` 来源标识，不重复游戏内姿态仪读数。
 - `WT_HUD_FULL=1` 的详细面板额外显示 `PITCH +x.xd` 与 `BANK LEFT/RIGHT`。
@@ -172,8 +180,12 @@ Precedence: environment variables > JSON > built-in defaults.
   可离线回归测试。
 
 After game 2.59.0 some airframes no longer expose `aviahorizon_*` fields. The HUD then
-estimates pitch from `/state`, marks the value `EST` / `EST?` on the panel, and only ever
-shows a bank **direction** hint — never a fabricated bank angle or pointer.
+estimates pitch from `/state` (flight-path angle + AoA, low-pass filtered), marks the value
+`EST` / `EST?` on the panel, and only ever shows a bank **direction** hint — never a
+fabricated bank angle or pointer. Bank direction comes from a 1.6 s coordinated-turn fit,
+with `Wx` (roll-rate) integration as fallback for airframes with no compass. Field names
+are taken from the game's built-in `GET /` column tables; `bank` is a small turn indicator,
+not a bank angle. Algorithm credits: see 「致谢 / Acknowledgements」.
 
 ### 轰炸战区 BOMB 层 / Bomb-zone (BOMB) layer
 
@@ -343,9 +355,9 @@ This project stands on publicly shared work. All credit goes to the authors belo
 |---|---|
 | **Gaijin Entertainment / War Thunder** | 游戏内置的本地 WebUI 遥测接口（`/state`、`/indicators`、`/map_obj.json`、`/map_info.json`、`map.img` 等）——本项目**唯一的数据来源**。本项目只做 HTTP GET，不读内存、不注入、不拆包、不修改游戏文件。<br>The built-in local WebUI telemetry, this project's sole data source. Plain HTTP GET only. |
 | **[`unknown-obj/wt-map`](https://github.com/unknown-obj/wt-map)**（MIT） | 2026-11 合并的 **EST 姿态估算**主要参考其公开代码与技术文档：`Vy / TAS` 求航迹倾角再叠加 `AoA`、指数平滑、高过载下置信度降级（`EST?`）、用航向变化率只给坡度方向提示、无数据保持上一帧、断联状态机、`map_info` 坐标自适应等思路。<br>Source of the EST attitude algorithm, smoothing, confidence degradation, bank-direction-only hint and disconnect handling. |
-| **`A-common-Chinese/WarThunder-8111-HUD`**（作者「缩写 ACC」） | EST 估算思路的**原始出处**，由 `wt-map` 的姿态估算说明文档明确致谢；本项目沿这条链一并致谢。<br>Credited by wt-map as the origin of the EST attitude estimation method. |
+| **`A-common-Chinese/WarThunder-8111-HUD`**（作者「缩写 ACC」，AGPL-3.0） | EST 估算思路的**原始出处**，由 `wt-map` 明确致谢。其 `docs/est-mode.md` 与 `TelemetryClient.cs` 还给了 0.45 低通、1.6s 航向趋势窗口、无罗盘机型改用 `Wx` 滚转率积分并回平衰减、**弃用 `acos(1/Ny)` 算坡度**的原因，以及 8111 是单线程 HTTP server、回环需 `NoDelay=true` 等工程经验；本项目 2026-11-27 据此补齐。<br>Origin of the EST method; its public docs also informed low-pass/window tuning, `Wx` integration, and the single-threaded 8111 server caveat. |
 | `wtapc.org` | 基于拆包飞行模型的理论推力/功率曲线，是动力曲线工具「实测 vs 理论」对照的参照系。<br>Theoretical flight-model curves referenced by the measured power-curve tool. |
-| **Python / Qt for Python (PyQt5)** 与 8111 开源社区 | 透明覆盖层、离屏渲染，以及社区项目（WTRTI 等）与论坛里公开的接口字段、坐标换算、端点可用性经验，省掉了大量试错。<br>Qt/PyQt5 and the wider 8111 community for openly documented fields, coordinate conventions and endpoint behaviour. |
+| **Python / Qt for Python (PyQt5)** 与 8111 开源社区 | 透明覆盖层、离屏渲染，以及 WTRTI、`FURRO404/WT_KNOWLEDGE_DOCS`（`docs/04-localhost-8111-api.md`）、DagorEngine 开源 webui 源码与官方论坛里公开的接口字段、坐标换算、端点可用性经验；游戏内置页 `GET /` 的 `state_columns` / `indicator_columns` 是本项目字段口径的最终依据。<br>Qt/PyQt5 and the wider 8111 community for documented fields, coordinate conventions and endpoint behaviour; the in-game `GET /` column tables are our authoritative field reference. |
 
 **定位说明 / Scope**：上述参考项目多为「平板 / 第二屏」工具，且各自对使用边界有自己的判断。本项目的屏幕覆盖层实现、面板设计、守护进程与布局配置均为独立编写，参考范围仅限**公开的算法思路与接口事实**；两者定位不同，此处不作合规定性。
 Most referenced projects are second-screen tools with their own scope decisions. This repo's overlay, panels, daemon and layout code are written independently; only publicly documented algorithms and API facts were referenced.

@@ -1438,6 +1438,8 @@ class AirHudOverlay(QWidget):
         conf = att.get("confidence", 1.0) if isinstance(att, dict) else 1.0
         label = att.get("label", "") if isinstance(att, dict) else ""
         # 低置信度时坡度估算不可信：地平线不旋转、也不画坡度指针。
+        # flight["roll"] 已是「右滚为正」（官方 aviahorizon_roll 取反后的值），
+        # EST 帧会被清 0（不编造坡度）；飞机右滚时地平线逆时针转，故用 -roll。
         roll = flight.get("roll", 0) if conf >= 0.6 else 0.0
         pitch = flight.get("pitch", 0)
         r = 50

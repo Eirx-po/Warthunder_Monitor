@@ -533,7 +533,15 @@ class AirDataFetcher(threading.Thread):
         return val
 
     def _parse_state(self, data):
-        """Parse /state into structured flight data"""
+        """Parse /state into structured flight data.
+
+        字段全集以官方内置页 GET / 的 state_columns / indicator_columns 为准
+        （2026-11-27 实机校对）。本项目暂未使用：gear/airbrake, %、
+        water temp N, C、RPM throttle N, %、pedals*、stick_*、trimmer、
+        turn/vario、altitude_hour/min/10k、ammo_counter0..16、weapon1..3、
+        g_meter、aoa_indexer1。radio_altitude 不在官方列里且单位是**英尺**，
+        别当米用。M 未列在 state_columns，仅部分机型返回。
+        """
         s = data.get("state", {})
         if not s.get("valid", False):
             data["flight"] = None
@@ -543,12 +551,12 @@ class AirDataFetcher(threading.Thread):
             "altitude": s.get("H, m", 0),           # meters
             "tas": s.get("TAS, km/h", 0),           # true airspeed
             "ias": s.get("IAS, km/h", 0),           # indicated airspeed
-            "mach": s.get("M", 0),                  # mach number
+            "mach": s.get("M", 0),                  # mach number (见上注)
             "aoa": s.get("AoA, deg", 0),            # angle of attack
             "aos": s.get("AoS, deg", 0),            # angle of sideslip
             "g_force": s.get("Ny", 1.0),            # load factor (G)
             "v_speed": s.get("Vy, m/s", 0),         # vertical speed
-            "roll_rate": s.get("Wx, deg/s", 0),     # roll rate
+            "roll_rate": s.get("Wx, deg/s", 0),     # 滚转率，EST 无罗盘时积分用
             "fuel": s.get("Mfuel, kg", 0),          # current fuel
             "fuel_init": s.get("Mfuel0, kg", 0),    # initial fuel
             "aileron": s.get("aileron, %", 0),
@@ -590,16 +598,23 @@ class AirDataFetcher(threading.Thread):
         fixed_compass = ind.get("compass", 0)
         if fixed_compass:
             flight["compass"] = fixed_compass       # 老版 8111 才有；新版留空，见下
-        flight["roll"] = ind.get("aviahorizon_roll", 0) or ind.get("bank", 0)
-        flight["pitch"] = ind.get("aviahorizon_pitch", 0)
+        # ⚠ aviahorizon_roll 才是真坡度，且官方符号与「右滚为正」相反 → 取反。
+        #   bank 在 indicator_columns 里与 turn/turn1/turn2 并列，只是 ±8° 小量程
+        #   转弯指示器，**不是坡度**，不能再拿来当 roll 兜底（2026-11-27 修）。
+        roll_inst = ind.get("aviahorizon_roll", 0)
+        flight["roll"] = (-float(roll_inst)
+                          if isinstance(roll_inst, (int, float))
+                          and not isinstance(roll_inst, bool) else 0.0)
+        flight["pitch"] = ind.get("aviahorizon_pitch", 0)  # 后面由 att 覆盖
         flight["g_meter"] = ind.get("g_meter", 0)
         flight["g_max"] = ind.get("g_meter_max", 0)
         flight["g_min"] = ind.get("g_meter_min", 0)
         flight["type"] = ind.get("type", "")
 
-        # ⚠ 2026-11-12 起 /indicators 恒返回 {"valid": false}（不给 compass /
-        #   attitude / g_meter / type 了）。以下用 /state 的读数顶上，避免
-        #   罗盘恒为 0 导致目标相对方位全错、姿态面板全静止。
+        # ⚠ 两个端点按模式**互补**，不是被永久掏空：空战常是 /state 满、
+        #   /indicators valid:false；陆战相反（/indicators 给 type/army）。
+        #   所以下面用 /state 的读数顶上，避免缺 compass / g_meter 时
+        #   目标相对方位全错、姿态面板全静止。
         if not flight.get("g_meter"):
             flight["g_meter"] = s.get("Ny", 0) or 0
         # 过载历史极值自己累计（8111 不再提供 g_meter_max/min）
@@ -636,6 +651,11 @@ class AirDataFetcher(threading.Thread):
             flight["att_label"] = att["label"]
             flight["att_confidence"] = att["confidence"]
             flight["roll_hint"] = att["roll_hint"]
+            flight["roll_source"] = att.get("roll_source", "")
+            if "roll_deg" in att:
+                flight["roll"] = att["roll_deg"]    # 真坡度（已取反）
+            elif att["source"] == "est":
+                flight["roll"] = 0.0               # EST 不编造坡度数值
 
     def _parse_map_objects(self, data):
         """Parse map_obj into structured unit data"""

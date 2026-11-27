@@ -542,16 +542,27 @@ def layout_arrows(targets, sw, sh, margin=35, min_gap=40.0):
 
 # ---------------------------------------------------------------- EST 姿态估算
 #
-# 思路来自 unknown-obj/wt-map（其文档致谢 A-common-Chinese/WarThunder-8111-HUD）。
+# 思路来自 unknown-obj/wt-map，并按 EST 算法原创出处
+# A-common-Chinese/WarThunder-8111-HUD 的 docs/est-mode.md 补齐（2026-11-27）。
 # 游戏 2.59.0 之后 MiG-35 / JF-17 / Z-10A 等机型不再通过 /indicators 提供
-# aviahorizon_pitch / aviahorizon_roll / bank。空战 HUD 原本只有
-# pitch = asin(Vy / TAS)（航迹倾角），漏了迎角，也没标注这个数是估算的。
+# aviahorizon_pitch / aviahorizon_roll。
 #
 #   pitch = gamma + AoA，gamma = asin(Vy / (TAS/3.6))，指数平滑 tau=0.25s
-#   roll  = atan(V * dpsi/dt / g)，1.4s 窗口、±80° 限幅、<6° 归零
-#          —— 只给「左/右带杆」方向提示，不画数值、不画指针
+#          且单帧增益上限 0.45（原创版 0.45 低通，防 25Hz 抖动直接传到梯子）
+#   roll  只给「左/右带杆」方向提示，不画数值、不画指针：
+#          · 有罗盘：协调转弯 atan(V·dpsi/dt/g)，1.6s 趋势窗口、±80°、<6° 归零
+#          · 无罗盘（Rafale C 等）/ 直飞：积分 /state 的 "Wx, deg/s"（滚转率），
+#            |Wx| < 2°/s 时按 4s 时间常数衰减回平飞，防纯积分漂移
+#          · ⚠ 绝不用 acos(1/Ny) 反推坡度：它只在稳定水平转弯成立，
+#            筋斗/急拉时 Ny 到 7~10 会算出 80°+ 假坡度（原创实测梯子狂转）
 #   |Ny - 1| > 4 时机动过猛 → 置信度 0.35，标识 EST?
 # 无仪表且 /state 暂不可用时保持上一帧最多 2 秒，之后明确标 NO ATT，不编造姿态。
+#
+# 字段全集以官方内置页 GET http://127.0.0.1:8111/ 的 state_columns /
+# indicator_columns 为准（2026-11-27 实机校对）：
+#   aviahorizon_roll 是真坡度（符号需取反）；bank 是 ±8° 小量程转弯指示器、
+#   与 turn/turn1/turn2 并列，**不是坡度**，也不能单独当作「有真实姿态仪」；
+#   "Wx, deg/s" 是滚转角速度；AoS, deg 是侧滑角。
 
 class AttitudeEstimator:
     """8111 姿态数据统一入口：真实仪表优先，缺失时用 /state 估算并标注来源。
@@ -562,15 +573,25 @@ class AttitudeEstimator:
       label       "" / "EST" / "EST?" / "NO ATT"
       confidence  1.0 正常，0.35 低置信度
       roll_hint   "" / "LEFT" / "RIGHT"（只有方向，没有坡度数值）
+      roll_source "turn" / "wx" / ""（方向来自哪条路径，仅用于诊断）
+      roll_deg    仅真实仪表时给出（aviahorizon_roll 取反后的真坡度）
       available   是否有可用姿态
       hold        是否为「保持上一帧」的过渡结果
     """
     PITCH_TAU = 0.25
-    ROLL_WINDOW_S = 1.4
+    PITCH_LP_MAX = 0.45
+    ROLL_WINDOW_S = 1.6
+    WX_DEADBAND = 2.0
+    WX_DECAY_S = 4.0
+    ROLL_LIMIT = 80.0
+    ROLL_DEAD = 6.0
     HOLD_S = 2.0
     LOW_CONF = 0.35
     G = 9.80665
-    _INST_KEYS = ("aviahorizon_pitch", "aviahorizon_roll", "bank")
+    # 俯仰必须真的有 aviahorizon_pitch：只有 bank / aviahorizon_roll 时
+    # 若误判成「有仪表」，会把 pitch 写成 0 并把 EST 整个丢掉。
+    _INST_PITCH_KEYS = ("aviahorizon_pitch",)
+    _INST_ROLL_KEY = "aviahorizon_roll"
 
     def __init__(self, clock=None):
         self._clock = clock or time.time
@@ -581,13 +602,15 @@ class AttitudeEstimator:
         self._last_ts = None
         self._last_ok_ts = None
         self._hdg_hist = deque()
+        self._roll_est = 0.0
+        self._roll_ts = None
         self._last = self._empty()
 
     @staticmethod
     def _empty():
         return {"pitch": 0.0, "source": "none", "label": "NO ATT",
-                "confidence": 0.0, "roll_hint": "", "available": False,
-                "hold": False}
+                "confidence": 0.0, "roll_hint": "", "roll_source": "",
+                "available": False, "hold": False}
 
     @staticmethod
     def _num(d, key, default=0.0):
@@ -601,45 +624,86 @@ class AttitudeEstimator:
             return default
 
     def _smooth(self, raw, now):
-        """一阶指数平滑 k = 1 - exp(-dt/tau)，对 10Hz/20Hz 都适用。"""
+        """一阶指数平滑 k = 1 - exp(-dt/tau)，并夹到 0.45 上限。
+
+        指数形式对 10Hz/20Hz 自适应；上限避免长断点（换载具/丢包）后
+        一帧直接跳到新值。
+        """
         if self._pitch is None or self._last_ts is None:
             self._pitch = raw
         else:
             dt = max(0.0, now - self._last_ts)
-            k = 1.0 - math.exp(-dt / self.PITCH_TAU)
+            k = min(self.PITCH_LP_MAX, 1.0 - math.exp(-dt / self.PITCH_TAU))
             self._pitch += (raw - self._pitch) * k
         self._last_ts = now
         return self._pitch
 
-    def _roll_hint(self, compass, tas_kmh, now):
-        """由航向变化率估算坡度方向；只返回 LEFT / RIGHT / ''，不给数值。"""
+    def _turn_bank(self, compass, tas_kmh, now):
+        """协调转弯坡度（度）；无有效航向/样本不足时返回 None。
+
+        用 1.6s 线性趋势而不是逐帧微分：8111 航向是量化过的，
+        逐帧差分实测平均误差 14.6°。
+        """
         if compass is None or tas_kmh <= 1.0:
-            return ""
+            return None
         try:
             hdg = float(compass) % 360.0
         except (TypeError, ValueError):
-            return ""
+            return None
         hist = self._hdg_hist
         hist.append((now, hdg))
         while len(hist) > 2 and (now - hist[1][0]) > self.ROLL_WINDOW_S:
             hist.popleft()
         if len(hist) < 2:
-            return ""
+            return None
         t0, h0 = hist[0]
         dt = now - t0
         if dt < 0.15:
-            return ""
+            return None
         rate = math.radians(norm180(hdg - h0)) / dt
         roll = math.degrees(math.atan((tas_kmh / 3.6) * rate / self.G))
-        roll = max(-80.0, min(80.0, roll))
-        if abs(roll) < 6.0:
-            return ""
-        return "RIGHT" if roll > 0 else "LEFT"
+        return max(-self.ROLL_LIMIT, min(self.ROLL_LIMIT, roll))
 
-    def _commit(self, now, pitch, source, confidence, label, roll_hint=""):
+    def _wx_bank(self, wx, now):
+        """无罗盘机型：积分 "Wx, deg/s"；小角速度时缓慢回平，防积分漂移。
+
+        纯积分没有绝对参考，早期无衰减版本实测会漂到 -170°，所以必须有
+        |Wx| < 2°/s 时的回平衰减。
+        """
+        if self._roll_ts is None:
+            self._roll_ts = now
+            return self._roll_est
+        dt = max(0.0, min(1.0, now - self._roll_ts))  # 限 1s，防长断点突变
+        self._roll_ts = now
+        if abs(wx) >= self.WX_DEADBAND:
+            self._roll_est += wx * dt
+        else:
+            self._roll_est *= math.exp(-dt / self.WX_DECAY_S)
+        self._roll_est = max(-self.ROLL_LIMIT,
+                             min(self.ROLL_LIMIT, self._roll_est))
+        return self._roll_est
+
+    def _roll_hint(self, compass, tas_kmh, wx, now):
+        """坡度方向只返回 (LEFT/RIGHT/'', 来源)，不给数值。"""
+        turn = self._turn_bank(compass, tas_kmh, now)
+        if turn is not None and abs(turn) >= self.ROLL_DEAD:
+            # 有可信转弯坡度时把积分器拉回一致，避免切回 Wx 路径时残留旧值
+            self._roll_est = turn
+            self._roll_ts = now
+            roll, src = turn, "turn"
+        else:
+            roll, src = self._wx_bank(wx, now), "wx"
+        if abs(roll) < self.ROLL_DEAD:
+            return "", src
+        return ("RIGHT" if roll > 0 else "LEFT"), src
+
+    def _commit(self, now, pitch, source, confidence, label,
+                roll_hint="", roll_source="", roll_deg=None):
         d = {"pitch": float(pitch), "source": source, "label": label,
              "confidence": float(confidence), "roll_hint": roll_hint,
-             "available": True, "hold": False}
+             "roll_source": roll_source, "available": True, "hold": False}
+        if roll_deg is not None:
+            d["roll_deg"] = float(roll_deg)
         self._last = d
         self._last_ok_ts = now
         return d
@@ -647,28 +711,35 @@ class AttitudeEstimator:
     def update(self, state=None, indicators=None, compass=None, now=None):
         """喂一帧 8111 数据，返回姿态 dict。
 
-        state       /state（dict，valid=true 才有气动仪表）
-        indicators  /indicators（dict；只看有没有 aviahorizon_* / bank 字段，
-                    不看 valid —— 空战里这个接口恒 valid:false）
+        state       /state（dict，valid=true 才有气动仪表；"Wx, deg/s" 也在这里）
+        indicators  /indicators（dict；必须有 aviahorizon_pitch 才算真实仪表）
         compass     本机罗盘航向（度），来自 indicators.compass 或 map_obj dx/dy
         now         可注入时钟，便于离线测试
         """
         now = self._clock() if now is None else float(now)
 
-        # 1) 真实姿态仪优先：有任一姿态字段就直接用，不估算、不标 EST。
+        # 1) 真实姿态仪优先：必须有 aviahorizon_pitch 才算。bank 只是 ±8°
+        #    小量程转弯指示器，单独出现时不能把 pitch 写成 0 冒充仪表。
         #    valid:false 表示接口整体失效（可能残留上一局字段）→ 不信任，改走 EST。
         if isinstance(indicators, dict):
             inst_ok = indicators.get("valid", True) is not False
-            has_inst = inst_ok and any(
+            has_pitch = inst_ok and any(
                 isinstance(indicators.get(k), (int, float))
                 and not isinstance(indicators.get(k), bool)
-                for k in self._INST_KEYS
+                for k in self._INST_PITCH_KEYS
             )
-            if has_inst:
+            if has_pitch:
                 pitch = self._num(indicators, "aviahorizon_pitch", 0.0)
+                roll_deg = None
+                v = indicators.get(self._INST_ROLL_KEY)
+                if isinstance(v, (int, float)) and not isinstance(v, bool):
+                    # 官方 aviahorizon_roll 与「右滚为正」的绘制约定相反
+                    roll_deg = -float(v)
                 self._pitch = None       # 仪表/估算互切时不要沿用旧平滑值
                 self._last_ts = None
-                return self._commit(now, pitch, "instrument", 1.0, "")
+                self._hdg_hist.clear()
+                return self._commit(now, pitch, "instrument", 1.0, "",
+                                    roll_deg=roll_deg)
 
         # 2) EST：/state 有效且空速足够。
         if isinstance(state, dict) and state.get("valid", False):
@@ -678,13 +749,16 @@ class AttitudeEstimator:
                 vy = self._num(state, "Vy, m/s", 0.0)
                 aoa = self._num(state, "AoA, deg", 0.0)
                 ny = self._num(state, "Ny", 1.0)
-                ratio = max(-1.0, min(1.0, vy / v_ms))
-                gamma = math.degrees(math.asin(ratio))
-                pitch = self._smooth(gamma + aoa, now)
+                wx = self._num(state, "Wx, deg/s", 0.0)
+                # 低速时 AoA/AoS 是垃圾值，gamma 也会被小 TAS 放大
+                gamma = 0.0 if tas < 30.0 else math.degrees(
+                    math.asin(max(-1.0, min(1.0, vy / v_ms))))
+                pitch = self._smooth(gamma + (0.0 if tas < 30.0 else aoa), now)
                 conf = self.LOW_CONF if abs(ny - 1.0) > 4.0 else 1.0
                 label = "EST?" if conf < 0.6 else "EST"
-                hint = self._roll_hint(compass, tas, now)
-                return self._commit(now, pitch, "est", conf, label, hint)
+                hint, hint_src = self._roll_hint(compass, tas, wx, now)
+                return self._commit(now, pitch, "est", conf, label,
+                                    hint, hint_src)
 
         # 3) 没有有效输入：2 秒内保持上一帧（防瞬时丢包 / 换载具闪烁），
         #    超时后明确不可用，不编造姿态。
