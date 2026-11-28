@@ -16,8 +16,25 @@ All data comes from the game client's built-in local HTTP service **`localhost:8
 | 项 / Item | 要求 / Requirement |
 |---|---|
 | Python | **必须**用项目根目录下的虚拟环境 `.venv_wt\Scripts\python.exe`；GUI 用同目录的 `pythonw.exe`（无控制台）。受管 Python 的 site-packages 会被环境重置周期性清空，别用它<br>**Must** use the repo-local venv `.venv_wt\Scripts\python.exe` (GUI uses `pythonw.exe`, no console). The managed interpreter's site-packages gets wiped periodically — do not use it |
-| PyQt5 | 5.15.x，装在 `.venv_wt`。重建 venv 后：`.venv_wt\Scripts\python.exe -m pip install PyQt5`<br>Installed in `.venv_wt`; reinstall with the venv python after recreating it |
+| PyQt5 | 5.15.x，装在 `.venv_wt`。**所有启动脚本会自动检查并安装**（见下）<br>Installed in `.venv_wt`; **every launcher auto-checks and installs it** (see below) |
 | 游戏 / Game | 运行中且 8111 端口可用；窗口化/无边框<br>Running with port 8111 alive; windowed / borderless |
+
+### 自动安装依赖 / Automatic dependency bootstrap
+
+双击任意启动脚本（`start_hud_gui.vbs` / `start_wt_hud.bat` / `start_power_curve.bat` /
+`wt_air_hud\start_air_hud.bat`）时，会先运行 `wt_deps.py`：
+
+- 若 `.venv_wt` 不存在 → 用受管 Python 创建；
+- 若 venv 里 PyQt5 不可导入 → `pip install PyQt5 --no-cache-dir`；
+- 已就绪则**秒过，不重装**；全程写 `wt_deps.log`，成功时**无窗口、无弹窗**。
+
+`wt_deps.py` 只用标准库、自身不 import PyQt5，所以 PyQt5 完全丢失时也能自愈——
+这正是过去「双击没反应」的根因。手动检查：`.venv_wt\Scripts\python.exe wt_deps.py --dry-run`。
+
+Double-clicking any launcher first runs `wt_deps.py`: it creates `.venv_wt` if missing,
+installs PyQt5 if it can't be imported, and does nothing if already ready (no window,
+no popup; details in `wt_deps.log`). It imports no PyQt5 itself, so it self-heals even
+when PyQt5 is completely gone — the cause of past "double-click does nothing" failures.
 
 ---
 
@@ -68,6 +85,7 @@ All commands below run from the **repo root**; every path is relative.
 ├── wt_hud_launcher_gui.py   图形启动器 / GUI launcher
 ├── wt_common.py             共享模块：目标聚类去重 / 颜色判定 / 箭头布局
 │                            Shared: target clustering / color classification / arrow layout
+├── wt_deps.py               依赖自举：确保 venv + PyQt5 / Bootstrap: ensure venv + PyQt5
 ├── wt_foreground.py         前台检测（游戏进程 aces.exe）/ Foreground detection (aces.exe)
 ├── wt_power_curve.py        动力曲线记录器（独立工具）/ Power-curve recorder (standalone)
 ├── _local_tests\            本地离线测试区（脚本 + 产物，git 忽略）/ Local tests (git-ignored)
