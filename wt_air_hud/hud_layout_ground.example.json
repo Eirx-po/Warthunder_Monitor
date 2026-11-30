@@ -7,7 +7,6 @@
   "flight": "TL",
   "target": "TL",
   "combat": "OFF",
-  "engine": "OFF",
   "threat": "OFF",
   "panel_scale": {
     "target": 1.0

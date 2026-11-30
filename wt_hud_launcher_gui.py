@@ -354,7 +354,8 @@ class Launcher(QMainWindow):
         # ---- 开关 ----
         g_opt = QGroupBox("开关（改动后需重启 HUD）")
         f2 = QVBoxLayout(g_opt)
-        self.cb_blur = QCheckBox("失去焦点时隐藏 HUD")
+        self.cb_blur = QCheckBox("失去焦点时隐藏 HUD（切出游戏自动隐藏）")
+        self.cb_blur.setChecked(True)   # 默认开启：切出游戏隐藏 HUD、切回恢复
         self.cb_ground = QCheckBox("显示地面目标")
         self.cb_nose = QCheckBox("跳过正前方(12点)目标")
         self.cb_full = QCheckBox("详细面板（飞行+战斗完整信息）")
@@ -364,6 +365,22 @@ class Launcher(QMainWindow):
                    self.cb_full, self.cb_arrow):
             cb.setFont(QFont("Consolas", 9))
             f2.addWidget(cb)
+        # BOMB ZONE（仅空战）：三态开关。默认 auto（RB/SB 自动显示），
+        # 可强制关（0）或全模式开（1）。显式写值，避免旧环境变量残留。
+        row_bomb = QHBoxLayout()
+        row_bomb.addWidget(QLabel("BOMB ZONE（仅空战）:"))
+        self.cmb_bomb = QComboBox()
+        self.cmb_bomb.addItem("自动（仅 RB/SB）")
+        self.cmb_bomb.addItem("始终显示")
+        self.cmb_bomb.addItem("关闭")
+        self.cmb_bomb.setToolTip(
+            "轰炸战区洋红目标层 + 边缘箭头，仅空战生效。\n"
+            "自动=只在全真/模拟模式显示；关闭=完全不采集不显示。\n"
+            "改动后点『应用并重启』生效。")
+        _bomb_ov = os.environ.get("WT_HUD_BOMB_ZONE", "auto").strip().lower()
+        self.cmb_bomb.setCurrentIndex({"auto": 0, "1": 1, "0": 2}.get(_bomb_ov, 0))
+        row_bomb.addWidget(self.cmb_bomb)
+        f2.addLayout(row_bomb)
         # 8111 端口是全局设置（不分空/陆战），改完点「应用并重启」让守护与 HUD 一起生效
         row_port = QHBoxLayout()
         row_port.addWidget(QLabel("8111 端口:"))
@@ -480,39 +497,15 @@ class Launcher(QMainWindow):
         f3.addRow(self.lbl_tw, self.sp_tw)
         f3.addRow(self.lbl_th, self.sp_th)
 
-        # 引擎面板（长条，仅空战有）：独立开关 + 位置 + 缩放。
-        # 打包进一个容器，切模式时整组显隐（陆战没有引擎面板）。
-        self.eng_box = QWidget()
-        fe = QFormLayout(self.eng_box)
-        fe.setContentsMargins(0, 0, 0, 0)
-        fe.setLabelAlignment(Qt.AlignRight)
-        self.chk_engine = QCheckBox("显示引擎面板（长条）")
-        self.chk_engine.setFont(QFont("Consolas", 9))
-        self.chk_engine.setToolTip("勾选后空战 HUD 显示横向长条的引擎面板（不必再设环境变量）")
-        self.sp_ex, self.sp_ey = _xy_spin(
-            "引擎长条左上角的屏幕 X；右下角约 = 屏幕宽 - 750",
-            "引擎长条左上角的屏幕 Y；右下角约 = 屏幕高 - 90")
-        self.sp_escale = _scale_spin()
-        fe.addRow(self.chk_engine)
-        fe.addRow("引擎面板 X:", self.sp_ex)
-        fe.addRow("引擎面板 Y:", self.sp_ey)
-        fe.addRow("引擎面板缩放:", self.sp_escale)
-        f3.addRow(self.eng_box)
-
-        # 缩放：一处生效即面板尺寸+字号+内部间距一起变
-        self.sp_scale = QDoubleSpinBox()
-        self.sp_scale.setRange(0.5, 3.0)
-        self.sp_scale.setSingleStep(0.1)
-        self.sp_scale.setDecimals(1)
-        self.sp_scale.setSuffix(" 倍")
-
         # 字体：可下拉选，也可直接手输字体名
         self.cmb_font = QComboBox()
         self.cmb_font.addItems(["Consolas", "Microsoft YaHei", "SimHei",
                                 "Arial", "Courier New", "Tahoma"])
         self.cmb_font.setEditable(True)
 
-        f3.addRow("整体缩放:", self.sp_scale)
+        # 「整体缩放」已移除：它写进 ui.scale，但绘制端每个面板都有自己的
+        # panel_scale 倍率（GUI 每次保存都会写），整体倍率永远被覆盖、改了没反应。
+        # 现在只用上面两个单面板缩放框，各自只影响自己的面板。
         f3.addRow("字体:", self.cmb_font)
         v.addWidget(g_lay)
 
@@ -579,10 +572,8 @@ class Launcher(QMainWindow):
     # ---- 环境 ----
     def build_env(self):
         env = os.environ.copy()
-        if self.cb_blur.isChecked():
-            env["WT_HUD_HIDE_ON_BLUR"] = "1"
-        else:
-            env.pop("WT_HUD_HIDE_ON_BLUR", None)
+        # 显式写值而非 pop：HUD 侧默认开启，取消勾选必须传 "0" 才能真正关闭
+        env["WT_HUD_HIDE_ON_BLUR"] = "1" if self.cb_blur.isChecked() else "0"
         if self.cb_ground.isChecked():
             env["WT_HUD_GROUND_TARGETS"] = "1"
         else:
@@ -596,6 +587,9 @@ class Launcher(QMainWindow):
             env["WT_ARROW_DEBUG"] = "1"
         else:
             env.pop("WT_ARROW_DEBUG", None)
+        # BOMB ZONE 三态：显式写 auto/1/0（不 pop），否则旧环境变量会残留
+        # 覆盖下拉框的选择；索引 0=auto(仅 RB/SB) 1=1(全开) 2=0(关)
+        env["WT_HUD_BOMB_ZONE"] = ("auto", "1", "0")[self.cmb_bomb.currentIndex()]
         return env
 
     # ---- 控制 ----
@@ -735,8 +729,6 @@ class Launcher(QMainWindow):
         self.lbl_tscale.setText(f"{t_name}缩放:")
         self.lbl_tw.setText(f"{t_name} 宽:")
         self.lbl_th.setText(f"{t_name} 高:")
-        # 引擎面板只有空战有：陆战模式整组隐藏
-        self.eng_box.setVisible(self.layout_mode == "air")
 
     def _on_mode_changed(self, text):
         """切换模式：先自动保存当前模式的改动，再载入新模式，避免丢失"""
@@ -759,10 +751,6 @@ class Launcher(QMainWindow):
             cfg = {}
         ui = cfg.get("ui") or {}
         if isinstance(ui, dict):
-            try:
-                self.sp_scale.setValue(float(ui.get("scale", 1.0)))
-            except Exception:
-                self.sp_scale.setValue(1.0)
             f = ui.get("font", "Consolas")
             if isinstance(f, str) and f.strip():
                 self.cmb_font.setCurrentText(f.strip())
@@ -807,21 +795,6 @@ class Launcher(QMainWindow):
             self.sp_tw.setValue(240)
             self.sp_th.setValue(160 if self.layout_mode == "ground" else 155)
 
-        # 引擎面板（仅空战）：开关 + 位置 + 缩放
-        eng = str(cfg.get("engine", "OFF")).upper()
-        self.chk_engine.setChecked(eng not in ("OFF", ""))
-        ep = pcfg.get("engine")
-        if isinstance(ep, list) and len(ep) >= 2:
-            self.sp_ex.setValue(int(ep[0]))
-            self.sp_ey.setValue(int(ep[1]))
-        else:
-            self.sp_ex.setValue(self._screen_w - 750)
-            self.sp_ey.setValue(self._screen_h - 90)
-        try:
-            self.sp_escale.setValue(float(psc.get("engine", 1.0)))
-        except Exception:
-            self.sp_escale.setValue(1.0)
-
         # 端口是全局设置，不随空/陆战布局切换
         self.sp_port.setValue(get_8111_port())
 
@@ -837,24 +810,23 @@ class Launcher(QMainWindow):
         if not isinstance(cfg, dict):
             cfg = {}
 
-        cfg["ui"] = {"scale": round(self.sp_scale.value(), 2),
-                     "font": self.cmb_font.currentText().strip() or "Consolas"}
+        # ui 只保留字体：整体 scale 已移除，面板倍率全在各面板的 panel_scale 里。
+        # 保留旧配置里可能存在的 ui.scale 字段（HUD 已不再读取），避免无谓改写。
+        ui_old = cfg.get("ui") if isinstance(cfg.get("ui"), dict) else {}
+        cfg["ui"] = {"font": self.cmb_font.currentText().strip() or "Consolas"}
+        if "scale" in ui_old:
+            cfg["ui"]["scale"] = ui_old["scale"]
         # 面板定位只用绝对坐标一种：flight / target 都写进 pos
         cfg["pos"] = {"flight": [self.sp_fx.value(), self.sp_fy.value()],
-                      "target": [self.sp_tx.value(), self.sp_ty.value()],
-                      "engine": [self.sp_ex.value(), self.sp_ey.value()]}
+                      "target": [self.sp_tx.value(), self.sp_ty.value()]}
         # offset 已废弃（GUI 不再暴露偏移），清掉以免叠加到绝对坐标上
         cfg.pop("offset", None)
         # 保留配置里的角落代号（flight:TL / target:BR）作兜底：pos 优先，缺省时按角落显示
 
-        # 引擎面板（仅空战）：开关写 engine 键（非 OFF 即显示）
-        cfg["engine"] = "ON" if self.chk_engine.isChecked() else "OFF"
-
-        # 各面板单独的缩放（覆盖"整体缩放"）
+        # 面板倍率：唯一的缩放口径，各管各的面板（缺省 1.0）
         psc = cfg.get("panel_scale") if isinstance(cfg.get("panel_scale"), dict) else {}
         psc["flight"] = round(self.sp_fscale.value(), 2)
         psc["target"] = round(self.sp_tscale.value(), 2)
-        psc["engine"] = round(self.sp_escale.value(), 2)
         cfg["panel_scale"] = psc
 
         # TARGET 面板像素尺寸（宽 x 高）
@@ -879,8 +851,7 @@ class Launcher(QMainWindow):
                          f"TARGET=({self.sp_tx.value()},{self.sp_ty.value()}) "
                          f"尺寸{self.sp_tw.value()}x{self.sp_th.value()}px "
                          f"缩放{psc['target']}倍 "
-                         f"整体={cfg['ui']['scale']}倍 字体={cfg['ui']['font']}"
-                         f"{' 引擎=开' if self.chk_engine.isChecked() else ''}"
+                         f"字体={cfg['ui']['font']}"
                          f" — 点『应用并重启』生效")
         except Exception as e:
             if not silent:

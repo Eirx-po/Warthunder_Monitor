@@ -100,7 +100,7 @@ All commands below run from the **repo root**; every path is relative.
 
 | 位置 / Position | 面板 / Panel | 内容 / Contents |
 |---|---|---|
-| 左下 / Bottom-left | ENGINE / CLIMB | 推力/功率、爬升率 Vy、**Ps 比能量**（绿=攒能量 / 红=烧能量）<br>Thrust/power, climb rate Vy, **specific excess power Ps** (green = gaining, red = burning energy) |
+| 左上（默认）/ Top-left (default) | ENGINE / CLIMB | **横向长条 720×84**，三栏并排：推力/功率、爬升率 Vy、**Ps 比能量**（绿=攒能量 / 红=烧能量）<br>**Wide bar 720x84**, three columns: thrust/power, climb rate Vy, **specific excess power Ps** (green = gaining, red = burning energy) |
 | 右下（左移 300px）/ Bottom-right (shifted 300px left) | TARGET | 最近空中目标：距离 / 速度 / 接近率；**跳过机头 ±25°（12 点）内目标**<br>Nearest air target: range / speed / closure; **skips targets within ±25° of the nose (12 o'clock)** |
 | 屏幕四边缘 / Screen edges | 方向箭头 / Direction arrows | 仅空中目标的方位指示<br>Bearing cues for air targets only |
 | 左下 / Bottom-left | **BOMB ZONE** 面板 | 最近可轰炸目标（敌军机场 / 敌方地面单位）的距离 + 方位；**仅 RB/SB 自动显示**<br>Nearest bombable target (enemy airfield / enemy ground unit) range + bearing; **auto-shown in RB/SB only** |
@@ -157,7 +157,6 @@ Runtime artifacts, the local test area `_local_tests/`, and personal layout file
   "target": "BR",
   "combat": "OFF",           // 已并入 flight，别单独开（内容会重复）
                              // Merged into "flight"; enabling it duplicates content
-  "engine": "OFF",
   "threat": "OFF",
   "bomb": "BL",              // 轰炸战区 BOMB 面板角落（仅 RB/SB 自动显示）
                              // Bomb-zone (BOMB) panel corner (auto-shown in RB/SB only)
@@ -178,7 +177,7 @@ Changes take effect after a HUD restart. **Editing via the launcher GUI is recom
 | `WT_HUD_GROUND_TARGETS` | 地面目标**显示**<br>Ground-target **display** | 0（地面单位太多会刷屏 / too many units, floods the screen） |
 | `WT_HUD_NOSE_SKIP` | 12 点跳过逻辑<br>Skip 12-o'clock logic | 1。**用 C 键自由视角时设 0**（8111 拿不到视角朝向，跳过逻辑会误把你正看着的目标跳掉）<br>**Set 0 when using C free-look** (8111 exposes no camera heading; the skip logic would wrongly drop the target you're looking at) |
 | `WT_HUD_FULL` | 详细版飞行面板 / Detailed flight panel | 0 |
-| `WT_HUD_HIDE_ON_BLUR` | 失焦时隐藏 / Hide on focus loss | 0（默认常驻显示 / shown persistently） |
+| `WT_HUD_HIDE_ON_BLUR` | 失焦时隐藏 / Hide on focus loss | **1（默认开启：切出游戏隐藏、切回恢复）**；设 `0` 才常驻显示<br>**1 (default: hide when game loses focus, restore on return)**; set `0` to keep it always shown |
 | `WT_HUD_STANDBY` | 非战斗状态显示提示框<br>Show standby notice out of battle | 0（默认整屏留空 / screen stays empty） |
 | `WT_ARROW_DEBUG` | 忽略箭头距离阈值（调试）/ Ignore arrow range threshold (debug) | 0 |
 | `WT_HUD_SCALE` / `WT_HUD_FONT` | 覆盖 json 里的缩放/字体<br>Override JSON scale/font | — |
@@ -236,11 +235,16 @@ red/blue air-target colors.
 - 用独立的 `bomb_mgr` 聚类去重，且**同步真实空战地图跨度 65536**（误用默认 4096 会把远处机场/地面单位并成一个）。
 - 地图对象里**没有**专门的「轰炸战区」type：城镇/基地/工厂等可轰炸目标都是 `ground_model`，靠 `icon` 区分，颜色按红=敌 / 蓝=友。
 
+**开关 / Switch**：启动器「开关」区有 **BOMB ZONE** 三态下拉（自动 / 始终显示 / 关闭），
+默认「自动」保持原行为；选「关闭」后不采集也不显示 BOMB 目标与箭头。改完点「应用并重启」。
+The launcher's Options section has a **BOMB ZONE** drop-down (auto / always on / off),
+defaulting to auto; "off" disables collection, panel and arrows. Apply & restart to take effect.
+
 **环境变量 / Environment variables**：
 
 | 变量 / Variable | 作用 / Effect | 默认 / Default |
 |---|---|---|
-| `WT_HUD_BOMB_ZONE` | BOMB 层总开关<br>Master switch for the BOMB layer | `auto`（仅 RB/SB）；`1`=全模式开；`0`=关 |
+| `WT_HUD_BOMB_ZONE` | BOMB 层总开关（GUI 下拉显式写此值）<br>Master switch (the GUI drop-down writes this explicitly) | `auto`（仅 RB/SB）；`1`=全模式开；`0`=关 |
 | `WT_HUD_BOMB_GROUND` | BOMB 层是否含**敌方地面单位**（机场永远包含）<br>Whether the BOMB layer includes enemy ground units (airfields always included) | `1`；设 `0` 只留机场 |
 | `WT_HUD_BOMB` | BOMB ZONE 面板角落<br>BOMB ZONE panel corner | `BL`；`OFF`=不画面板（仍画箭头） |
 

@@ -88,9 +88,10 @@ class AirHudOverlay(QWidget):
         self.timer.start(100)  # 10fps
 
         # 失去焦点（切到别的窗口）时是否自动隐藏 HUD。
-        # 默认关闭 —— HUD 常驻显示，不做隐藏/恢复的来回切换。
-        # 需要时设 WT_HUD_HIDE_ON_BLUR=1 开启（也可在启动器窗口里勾选）。
-        self._hide_on_blur = os.environ.get("WT_HUD_HIDE_ON_BLUR", "") == "1"
+        # 默认开启（用户 2026-11-28 要求）—— 切出游戏隐藏、回到游戏恢复。
+        # 仅当启动器取消勾选（WT_HUD_HIDE_ON_BLUR=0）才常驻显示。
+        from wt_common import hide_on_blur_enabled
+        self._hide_on_blur = hide_on_blur_enabled()
         self._fg_visible = True
         self.fg_timer = QTimer(self)
         self.fg_timer.timeout.connect(self._check_foreground)
@@ -175,7 +176,6 @@ class AirHudOverlay(QWidget):
         for env_key, key in (("WT_HUD_FLIGHT", "flight"),
                              ("WT_HUD_TARGET", "target"),
                              ("WT_HUD_COMBAT", "combat"),
-                             ("WT_HUD_ENGINE", "engine"),
                              ("WT_HUD_BOMB", "bomb")):
             v = os.environ.get(env_key, "").strip().upper()
             if v:
@@ -396,9 +396,9 @@ class AirHudOverlay(QWidget):
         # RB 的丢失目标追踪仍会在左下 COMBAT 面板与底部警报条提示，不会丢功能。
         # 需要列表时用环境变量 WT_HUD_THREAT=1 恢复。
         #
-        # 右下角同理不再显示引擎面板（油门/RPM/油温看游戏内仪表更直接），
-        # 腾出来的位置改放「选中目标」信息（距离/速度/接近率）。
-        # 需要引擎面板时用 WT_HUD_ENGINE=1 恢复（挂在目标面板上方）。
+        # 右下角放「选中目标」信息（距离/速度/接近率）。
+        # 多引擎详情面板（ENGINES，逐发油门条/RPM/油温）已移除，
+        # 逐发读数看游戏内仪表更直接；ENGINE / CLIMB 长条仍在左上。
         #
         # 面板位置可配置（角落代号 TL / TR / BL / BR / OFF）：
         #   1) 编辑 wt_air_hud/hud_layout.json（推荐，改完重启 HUD）
@@ -412,10 +412,13 @@ class AirHudOverlay(QWidget):
         # WT_HUD_FULL=1 切换到完整版（G力/AoA/VS/罗盘/燃油 + E-alt/TURN/NEAR/LOST）。
         full = os.environ.get("WT_HUD_FULL", "") == "1"
         flight_fn = self._draw_flight_panel_full if full else self._draw_flight_panel
-        flight_h = 215 if full else 150
+        # 默认极简版是横向长条（功率 / 爬升 / Ps 三栏并排）；
+        # 完整版保持原来的方块尺寸，避免塞不下 G力/AoA/罗盘等一堆读数。
+        flight_w = 240 if full else 720
+        flight_h = 215 if full else 84
 
         specs = [
-            ("flight", flight_fn, 240, flight_h),
+            ("flight", flight_fn, flight_w, flight_h),
         ]
         # TARGET / BOMB ZONE 只在目标数据可达时绘制；不可达直接隐藏整块面板
         # （包括"无目标""无轰炸目标"的占位文字），而不是留一个空框在屏幕上。
@@ -425,14 +428,13 @@ class AirHudOverlay(QWidget):
             # 轰炸战区 BOMB 面板：仅当 BOMB 叠加层启用时绘制（默认 RB/SB 自动开）
             if self.fetcher.bomb_zone_enabled():
                 specs.append(("bomb", self._draw_bomb_panel, 230, 150))
-        # UI 缩放：用 QPainter 变换实现，绘制代码仍用原始坐标，
-        # 尺寸/字号/内部间距一起缩放，无需改动各绘制方法。
-        # 定位(panel_pos)用缩放后尺寸，避免溢出或互相重叠。
-        s = float(self.ui.get("scale", 1.0))
+        # 面板缩放：每个面板用自己的倍率（QPainter 等比变换，尺寸+字号一起变）。
+        # 「整体缩放」已移除：GUI 每次保存都会写单面板倍率，旧的
+        # pscales.get(key, ui.scale) 让整体倍率永远被覆盖、形同虚设（2026-11-30 修）。
+        # 现在只有一个口径：单面板倍率，缺省 1.0。
 
         for key, fn, w, h in specs:
-            # 单面板缩放覆盖全局缩放：只影响该面板（尺寸+字号一起变）
-            ps = float(self.pscales.get(key, s))
+            ps = float(self.pscales.get(key, 1.0))
             pos = self.panel_pos(key, w * ps, h * ps)
             if pos is None:
                 continue
@@ -447,18 +449,6 @@ class AirHudOverlay(QWidget):
             # 威胁列表默认关。开启时若配置里没指定角落，放到右上（避开左上的飞行数据）
             pos = self.panel_pos("threat", 240, 200) or (self.sw - 255, 15)
             panels.insert(0, (self._draw_threat_panel, (p, pos[0], pos[1], data)))
-        # 引擎面板（长条）：环境变量 WT_HUD_ENGINE=1 或配置里 engine 非 OFF 时显示。
-        # 高度按引擎数量算，位置/缩放支持 pos / panel_scale（可在启动器 GUI 里设）。
-        eng_on = (os.environ.get("WT_HUD_ENGINE", "") == "1"
-                  or (self.layout.get("engine") or "OFF").upper() not in ("OFF", ""))
-        if eng_on:
-            engines = (data.get("flight") or {}).get("engines") or []
-            nb = max(1, len(engines))
-            eng_w, eng_h = 720, 24 + 28 * nb
-            eps = float(self.pscales.get("engine", s))
-            eng = self.panel_pos("engine", eng_w * eps, eng_h * eps) or (self.sw - 750, self.sh - 90)
-            panels.append((self._draw_engine_panel, (p, eng[0], eng[1], data, eps)))
-
         for draw_fn, args in panels:
             try:
                 # args = (p, x, y, data[, scale])
@@ -518,7 +508,6 @@ class AirHudOverlay(QWidget):
         "flight": "TL",
         "target": "BR",
         "combat": "BL",
-        "engine": "OFF",
         "threat": "OFF",
         "bomb": "BL",
     }
@@ -831,7 +820,7 @@ class AirHudOverlay(QWidget):
             正=在攒能量(绿)、负=在烧能量(红)。8111 给不出阻力值，
             Ps 是推力与阻力之差的综合结果，格斗时最好用。
         """
-        w, h = 240, 150
+        w, h = 720, 84
         self._draw_panel(p, x, y, w, h, "ENGINE / CLIMB")
         self._draw_att_label(p, x, y, w, data)
 
@@ -839,7 +828,7 @@ class AirHudOverlay(QWidget):
         if not flight:
             p.setPen(self.MUTED)
             p.setFont(QFont(self.FONT_NAME, 10))
-            p.drawText(x + 10, y + 42, "No data")
+            p.drawText(x + 10, y + 50, "No data")
             return
 
         engines = flight.get("engines", []) or []
@@ -853,46 +842,36 @@ class AirHudOverlay(QWidget):
         else:
             label, value, unit = "THR", "--", ""
 
-        yy = y + 36
-
-        # 发动机功率
-        p.setFont(QFont(self.FONT_NAME, 9))
-        p.setPen(self.MUTED)
-        p.drawText(x + 10, yy + 8, label)
-        p.setFont(QFont(self.FONT_NAME, 17, QFont.Bold))
-        p.setPen(self.WHITE)
-        p.drawText(x + 52, yy + 14, value)
-        p.setFont(QFont(self.FONT_NAME, 9))
-        p.setPen(self.MUTED)
-        p.drawText(x + 150, yy + 14, unit)
-        yy += 34
-
-        # 爬升率
         vy = flight.get("v_speed", 0)
-        p.setFont(QFont(self.FONT_NAME, 9))
-        p.setPen(self.MUTED)
-        p.drawText(x + 10, yy + 8, "CLIMB")
-        vy_color = self.GREEN if vy > 2 else (self.RED if vy < -2 else self.WHITE)
-        p.setFont(QFont(self.FONT_NAME, 17, QFont.Bold))
-        p.setPen(vy_color)
-        p.drawText(x + 52, yy + 14, f"{vy:+.1f}")
-        p.setFont(QFont(self.FONT_NAME, 9))
-        p.setPen(self.MUTED)
-        p.drawText(x + 150, yy + 14, "m/s")
-        yy += 34
-
-        # Ps 比能量变化率（绿=攒能量 / 红=烧能量）
         ps = flight.get("ps", 0)
-        p.setFont(QFont(self.FONT_NAME, 9))
-        p.setPen(self.MUTED)
-        p.drawText(x + 10, yy + 8, "Ps")
+
+        # 三栏横向并排：每栏占固定宽度，读数左对齐、单位紧跟其后。
+        # 竖分隔线把三块读数分开，长条里一眼能扫完功率/爬升/能量。
+        vy_color = self.GREEN if vy > 2 else (self.RED if vy < -2 else self.WHITE)
         ps_color = self.GREEN if ps > 1 else (self.RED if ps < -1 else self.WHITE)
-        p.setFont(QFont(self.FONT_NAME, 17, QFont.Bold))
-        p.setPen(ps_color)
-        p.drawText(x + 52, yy + 14, f"{ps:+.1f}")
-        p.setFont(QFont(self.FONT_NAME, 9))
-        p.setPen(self.MUTED)
-        p.drawText(x + 150, yy + 14, "m/s")
+        cells = [
+            (label, value, unit, self.WHITE),
+            ("CLIMB", f"{vy:+.1f}", "m/s", vy_color),
+            ("Ps", f"{ps:+.1f}", "m/s", ps_color),
+        ]
+        col_w = 234
+        label_y, value_y = y + 38, y + 68
+        for i, (name, val, u, col) in enumerate(cells):
+            cx = x + 14 + i * col_w
+            if i:
+                p.setPen(QColor(50, 60, 80, 120))
+                p.drawLine(x + i * col_w, y + 32,
+                           x + i * col_w, y + h - 12)
+            p.setFont(QFont(self.FONT_NAME, 9))
+            p.setPen(self.MUTED)
+            p.drawText(cx, label_y, name)
+            p.setFont(QFont(self.FONT_NAME, 22, QFont.Bold))
+            p.setPen(col)
+            p.drawText(cx, value_y, val)
+            # 单位用小字跟在数值右侧，按字符数粗估宽度（数字等宽）
+            p.setFont(QFont(self.FONT_NAME, 9))
+            p.setPen(self.MUTED)
+            p.drawText(cx + 14 + len(val) * 14, value_y, u)
 
     def _draw_flight_panel_full(self, p, x, y, data):
         """
@@ -1123,64 +1102,6 @@ class AirHudOverlay(QWidget):
 
         p.setPen(QColor(120, 120, 130))
         p.drawText(x + 100, y + h - 12, "ALT n/a")
-
-    def _draw_engine_panel(self, p, x, y, data):
-        """引擎面板（长条）：横向细长，每个引擎一行 —— 长油门条 + 紧凑读数。
-
-        与旧版方块面板相比，只改形态（内容不变）：油门条从 4px 加粗到 15px 并拉长，
-        其余读数（RPM / 油温 / 推力 / 效率）横向排开。
-        高度会随引擎数量变化：h = 24 + 28 * 引擎数。
-        """
-        flight = data.get("flight")
-        engines = (flight or {}).get("engines") or []
-        nb = max(1, len(engines))
-        w, h = 720, 24 + 28 * nb
-        self._draw_panel(p, x, y, w, h, "ENGINES")
-
-        if not engines:
-            p.setPen(self.MUTED)
-            p.setFont(QFont(self.FONT_NAME, 10))
-            p.drawText(x + 10, y + 38, "No engine data")
-            return
-
-        for i, eng in enumerate(engines):
-            y0 = y + 22 + i * 28
-            thr = max(0.0, min(100.0, eng.get("throttle", 0) or 0))
-            rpm = eng.get("rpm", 0) or 0
-            oil = eng.get("oil_temp", 0) or 0
-            thrust = eng.get("thrust", 0) or 0
-            eff = eng.get("efficiency", 0) or 0
-
-            # 引擎编号
-            p.setPen(self.WHITE)
-            p.setFont(QFont(self.FONT_NAME, 9, QFont.Bold))
-            p.drawText(x + 10, y0 + 14, f"E{i + 1}")
-
-            # 长油门条（这一版的主体，占左侧大部分宽度）
-            bar_x, bar_y, bar_w, bar_h = x + 38, y0 + 3, 320, 15
-            p.setPen(Qt.NoPen)
-            p.setBrush(QColor(30, 30, 40))
-            p.drawRoundedRect(bar_x, bar_y, bar_w, bar_h, 3, 3)
-            thr_col = self.GREEN if thr > 50 else (self.ORANGE if thr > 20 else self.RED)
-            p.setBrush(thr_col)
-            p.drawRoundedRect(bar_x, bar_y, int(bar_w * thr / 100.0), bar_h, 3, 3)
-            # 条内左端标油门百分比
-            p.setPen(self.WHITE)
-            p.setFont(QFont(self.FONT_NAME, 8))
-            p.drawText(bar_x + 6, y0 + 14, f"{thr:.0f}%")
-
-            # 右侧紧凑读数
-            p.setPen(self.WHITE)
-            p.drawText(x + 372, y0 + 14, f"RPM {rpm:.0f}")
-            oil_col = self.RED if oil > 110 else (self.ORANGE if oil > 90 else self.GREEN)
-            p.setPen(oil_col)
-            p.drawText(x + 452, y0 + 14, f"OIL {oil:.0f}C")
-            if thrust > 0:
-                p.setPen(self.CYAN)
-                p.drawText(x + 540, y0 + 14, f"T {thrust:.0f}kg")
-            eff_col = self.RED if eff < 50 else (self.ORANGE if eff < 80 else self.GREEN)
-            p.setPen(eff_col)
-            p.drawText(x + 628, y0 + 14, f"EFF {eff:.0f}%")
 
     def _draw_radar(self, p, x, y, data):
         """Center: tactical radar"""

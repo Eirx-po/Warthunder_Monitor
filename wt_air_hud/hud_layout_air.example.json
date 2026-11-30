@@ -7,12 +7,10 @@
   "flight": "TL",
   "target": "BR",
   "combat": "OFF",
-  "engine": "OFF",
   "threat": "OFF",
   "panel_scale": {
     "target": 0.8,
-    "flight": 0.7,
-    "engine": 1.0
+    "flight": 0.7
   },
   "panel_size": {
     "target": [240, 155]
@@ -22,17 +20,7 @@
     "font": "Microsoft YaHei"
   },
   "pos": {
-    "flight": [
-      15,
-      15
-    ],
-    "target": [
-      1750,
-      300
-    ],
-    "engine": [
-      1170,
-      950
-    ]
+    "flight": [0, 0],
+    "target": [1750, 300]
   }
 }

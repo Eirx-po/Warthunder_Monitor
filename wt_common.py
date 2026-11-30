@@ -77,6 +77,15 @@ def base_url():
     return "http://127.0.0.1:%d" % get_8111_port()
 
 
+def hide_on_blur_enabled():
+    """失去焦点时是否隐藏 HUD —— 默认开启，仅显式设为 0 才关闭。
+
+    启动器勾选框默认打勾；取消勾选时 build_env() 会显式写 WT_HUD_HIDE_ON_BLUR=0
+    （不能只 pop，否则会退回这里的默认开启）。空战/陆战 HUD 共用此口径。
+    """
+    return os.environ.get("WT_HUD_HIDE_ON_BLUR", "1") != "0"
+
+
 def save_8111_port(port):
     """GUI 保存端口到本地配置；返回实际写入值，非法值返回 None。"""
     try:

@@ -253,7 +253,7 @@ class HudOverlay(QWidget):
     # ⚠ 之前这两块位置是写死的（15,15 和 sw-255,sh-175），GUI 里改 TARGET 坐标对陆战无效，
     #    现在统一读布局文件，启动器「面板位置」设置对陆战/空战都生效。
     DEFAULT_LAYOUT = {"flight": "TL", "target": "TL",
-                      "combat": "OFF", "engine": "OFF", "threat": "OFF"}
+                      "combat": "OFF", "threat": "OFF"}
     DEFAULT_OFFSETS = {}
     DEFAULT_POSES = {}
     DEFAULT_PANEL_SCALES = {}
@@ -281,9 +281,10 @@ class HudOverlay(QWidget):
         self.timer.timeout.connect(self.update)
         self.timer.start(200)  # 5fps 刷新
 
-        # 失去焦点时是否自动隐藏 HUD。默认关闭（常驻显示）。
-        # 需要时设 WT_HUD_HIDE_ON_BLUR=1 开启（也可在启动器窗口里勾选）。
-        self._hide_on_blur = os.environ.get("WT_HUD_HIDE_ON_BLUR", "") == "1"
+        # 失去焦点时是否自动隐藏 HUD。默认开启（用户 2026-11-28 要求）。
+        # 仅当启动器取消勾选（WT_HUD_HIDE_ON_BLUR=0）才常驻显示。
+        from wt_common import hide_on_blur_enabled
+        self._hide_on_blur = hide_on_blur_enabled()
         self._fg_visible = True
         self.fg_timer = QTimer(self)
         self.fg_timer.timeout.connect(self._check_foreground)
@@ -481,14 +482,15 @@ class HudOverlay(QWidget):
         # 载具状态（flight）→ 默认左上；战场态势（target）→ 默认右下
         # 位置/缩放读 hud_layout.json，可在启动器 GUI「面板位置」里改（含 TARGET 绝对 X/Y）
         self.reset_stack()
-        s = float(self.ui.get("scale", 1.0))
-
-        f_ps = float(self.pscales.get("flight", s))
+        # 面板缩放只用各自的单面板倍率，缺省 1.0。「整体缩放」已移除：
+        # 旧逻辑 pscales.get(key, ui.scale) 里 GUI 每次保存都会写单面板倍率，
+        # 整体倍率永远被覆盖、形同虚设（2026-11-30 修）。
+        f_ps = float(self.pscales.get("flight", 1.0))
         fp = self.panel_pos("flight", 240 * f_ps, 160 * f_ps)
         if fp is not None:
             self._draw_scaled(p, self.draw_vehicle_panel, fp[0], fp[1], data, f_ps)
 
-        t_ps = float(self.pscales.get("target", s))
+        t_ps = float(self.pscales.get("target", 1.0))
         tw, th = self.psizes.get("target", TARGET_SIZE_GROUND)
         tp = self.panel_pos("target", tw * t_ps, th * t_ps)
         if tp is not None and map_ok:
