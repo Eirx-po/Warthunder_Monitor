@@ -65,5 +65,9 @@ wt_air_hud/hud_layout_air.json
 wt_air_hud/hud_layout_ground.json
 wt_8111_config.json
 
+# ---- 本地推送脚本 / local push helper (machine-specific proxy settings) ----
+git_push.sh
+.git/config
+
 # 提交/推送卫生：只 add 源码、启动脚本、测试与 *.example.json 模板；
 # 不要用 git add -A，运行产物应始终走上面的忽略规则。
