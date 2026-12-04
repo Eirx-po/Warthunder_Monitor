@@ -96,6 +96,18 @@ All commands below run from the **repo root**; every path is relative.
 
 ## 空战 HUD / Air-Battle HUD
 
+### 游戏内实拍 / In-game screenshot
+
+![空战 HUD 实拍：左上角 ENGINE/CLIMB 长条、右下 TARGET、屏幕边缘方向箭头](assets/hud-air.jpg)
+
+> 上图为真实游戏画面（1920×1080，窗口化模式）叠加 HUD 覆盖层。左上角深色长条即
+> ENGINE/CLIMB（THR / CLIMB / Ps 三栏，右上角 `EST` 表示姿态为估算）；右下角为
+> TARGET 面板；蓝色三角是屏幕边缘的目标方向箭头。游戏自带读数仍在，覆盖层只补
+> 8111 能拿到、游戏未直接显示的信息。
+> Screenshot: real in-game capture (1920x1080, windowed) with the overlay: the dark
+> top-left bar is ENGINE/CLIMB (THR / CLIMB / Ps, `EST` = estimated attitude),
+> TARGET sits bottom-right, blue triangles are off-screen bearing arrows.
+
 ### 当前面板布局（默认配置）/ Current panel layout (defaults)
 
 | 位置 / Position | 面板 / Panel | 内容 / Contents |
@@ -203,7 +215,7 @@ Precedence: environment variables > JSON > built-in defaults.
 另外**不用 `acos(1/Ny)` 反推坡度**——它只在稳定水平转弯成立，筋斗/急拉时会算出
 80°+ 的假坡度。`radio_altitude` 单位是英尺，别当米用。
 
-- 默认极简面板只在标题栏右侧显示 `EST` / `EST?` / `NO ATT` 来源标识，不重复游戏内姿态仪读数。
+- 默认极简面板（无标题长条）只在右上角显示 `EST` / `EST?` / `NO ATT` 来源标识，不重复游戏内姿态仪读数。
 - `WT_HUD_FULL=1` 的详细面板额外显示 `PITCH +x.xd` 与 `BANK LEFT/RIGHT`。
 - 真实仪表可用时自动切回实测值，不标 EST；逻辑集中在 `wt_common.AttitudeEstimator`，
   可离线回归测试。

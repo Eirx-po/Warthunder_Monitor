@@ -821,14 +821,15 @@ class AirHudOverlay(QWidget):
             Ps 是推力与阻力之差的综合结果，格斗时最好用。
         """
         w, h = 720, 84
-        self._draw_panel(p, x, y, w, h, "ENGINE / CLIMB")
+        # 不画标题：三栏读数自己带标签（THR/CLIMB/Ps），标题纯属重复占位。
+        self._draw_panel(p, x, y, w, h)
         self._draw_att_label(p, x, y, w, data)
 
         flight = data.get("flight")
         if not flight:
             p.setPen(self.MUTED)
             p.setFont(QFont(self.FONT_NAME, 10))
-            p.drawText(x + 10, y + 50, "No data")
+            p.drawText(x + 10, y + 44, "No data")
             return
 
         engines = flight.get("engines", []) or []
@@ -854,14 +855,16 @@ class AirHudOverlay(QWidget):
             ("CLIMB", f"{vy:+.1f}", "m/s", vy_color),
             ("Ps", f"{ps:+.1f}", "m/s", ps_color),
         ]
+        # 无标题栏：把两行内容整体居中（原 y+38/68 上移到 y+22/56），
+        # 三栏占满长条高度，不再为标题留空。
         col_w = 234
-        label_y, value_y = y + 38, y + 68
+        label_y, value_y = y + 22, y + 56
         for i, (name, val, u, col) in enumerate(cells):
             cx = x + 14 + i * col_w
             if i:
                 p.setPen(QColor(50, 60, 80, 120))
-                p.drawLine(x + i * col_w, y + 32,
-                           x + i * col_w, y + h - 12)
+                p.drawLine(x + i * col_w, y + 12,
+                           x + i * col_w, y + h - 10)
             p.setFont(QFont(self.FONT_NAME, 9))
             p.setPen(self.MUTED)
             p.drawText(cx, label_y, name)
