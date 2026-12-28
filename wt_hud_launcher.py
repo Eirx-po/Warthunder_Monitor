@@ -324,9 +324,10 @@ def detect_mode(ind, state=None, mission=None, map_info=None):
     在局判据 = 四路信号并集（见 wt_common.battle_signals）：
       /indicators.valid、/state.valid、/mission.json status=running、
       /map_info.json valid —— 任一为真即算在战斗；全假才判机库/菜单。
-    空地判据两级：
+    空地判据三级：
       1) indicators 的 type 前缀 / army —— 陆战稳定可用，精确。
       2) /state 的气动仪表字段 —— 空战 indicators 被架空时靠它区分。
+      3) /map_info.json 的 hud_type（1=陆 / 0=空）—— 前两路都还在载入中时兜底。
 
     ⚠ 不能写「含 tank 就是陆战，否则一律空战」——
     舰船(shipModels)、直升机(helicopterModels)、以及载入过程中 type 还是
@@ -367,6 +368,17 @@ def detect_mode(ind, state=None, mission=None, map_info=None):
         return MODE_AIR, "空战（检测到飞行仪表）"
     if guessed == MODE_GROUND:
         return MODE_GROUND, "陆战（无飞行仪表）"
+
+    # ---- 第三级：/map_info.json hud_type 兜底（1=陆战 / 0=空战）----
+    # 载入初期 /indicators 与 /state 可能同时还是 {"valid": false}，
+    # 但 /map_info.json 已 valid 且给出 hud_type。不接这个字段就会一直
+    # 停在 MODE_UNKNOWN（主循环把确认计数清零），陆战 HUD 永远起不来。
+    if isinstance(map_info, dict) and map_info.get("valid", False):
+        ht = map_info.get("hud_type")
+        if ht is not None and str(ht) in ("0", "1"):
+            if str(ht) == "1":
+                return MODE_GROUND, "陆战（map_info hud_type=1）"
+            return MODE_AIR, "空战（map_info hud_type=0）"
 
     if vtype and vtype not in ("", "?", "unknown"):
         return MODE_UNKNOWN, f"未知载具类型（{vtype}），保持当前 HUD"
